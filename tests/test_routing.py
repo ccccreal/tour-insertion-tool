@@ -230,8 +230,11 @@ def test_route_lines_along_the_streets():
     assert router.route_line([A, C], AUTO) is None              # no route: straight
     assert router.available                                     # but the service is fine
     assert router.route_line([A], BICYCLE) is None
+    assert router.route_line_status([A, C], AUTO) == ("no_route", None)
     down = OsrmRouter(URLS, fetch=FakeOsrm(fail=True))
-    assert down.route_line([A, B], BICYCLE) is None and not down.available
+    assert down.route_line_status([A, B], BICYCLE) == ("unavailable", None)
+    assert not down.available
+    assert down.route_line_status([A, B], BICYCLE) == ("unavailable", None)   # cool-down
 
 
 def test_route_lines_endpoint():
@@ -247,7 +250,8 @@ def test_route_lines_endpoint():
     assert r.status_code == 200, r.text
     lines = r.json()["lines"]
     assert len(lines[0]) == 3 and lines[1] is None
+    assert r.json()["status"] == ["ok", "no_route"]
     assert client.post("/api/route-lines", json={"lines": "x"}).status_code == 400
     plain = TestClient(create_app(router=None))
     assert plain.post("/api/route-lines", json={"lines": [
-        {"mode": "bicycle", "points": [list(A), list(B)]}]}).json() == {"lines": [None]}
+        {"mode": "bicycle", "points": [list(A), list(B)]}]}).json() == {"lines": [None], "status": ["no_route"]}

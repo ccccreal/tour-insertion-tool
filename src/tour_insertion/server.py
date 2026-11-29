@@ -435,13 +435,14 @@ def create_app(geocoder_factory: Callable[[Settings], Geocoder] | None = None,
         """The driven ways of tours, for drawing them along the streets.
 
         body: {lines: [{mode: "bicycle"|"auto", points: [[lat, lon], ...]}]}
-        Returns {lines: [[[lat, lon], ...] or null, ...]} in the same order;
-        null = draw straight lines (no routing, no route).
+        Returns {lines: [[[lat, lon], ...] or null, ...], status: [...]} in
+        the same order; null = draw straight lines. status per tour: "ok",
+        "no_route" (no routing or no way) or "unavailable" (ask again later).
         """
         lines = body.get("lines")
         if not isinstance(lines, list) or len(lines) > MAX_ROUTE_LINES:
             raise InputError(f"lines: a list of at most {MAX_ROUTE_LINES} tours")
-        out = []
+        out, status = [], []
         for line in lines:
             line = line if isinstance(line, dict) else {}
             mode = line.get("mode") if line.get("mode") in MODES else BICYCLE
@@ -451,9 +452,13 @@ def create_app(geocoder_factory: Callable[[Settings], Geocoder] | None = None,
                 raise InputError(f"bad points: {error}") from error
             if len(points) > MAX_ROUTE_POINTS:
                 raise InputError(f"at most {MAX_ROUTE_POINTS} stops per tour")
-            got = router.route_line(points, mode) if router and router.serves(mode) else None
+            if router and router.serves(mode):
+                state, got = router.route_line_status(points, mode)
+            else:
+                state, got = "no_route", None
             out.append(None if got is None else [list(p) for p in got])
-        return {"lines": out}
+            status.append(state)
+        return {"lines": out, "status": status}
 
     @app.get("/api/legal")
     def legal_state(request: Request):

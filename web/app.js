@@ -796,6 +796,7 @@ function renderMap() {
 // lines first; the ways are fetched afterwards and the map is drawn again.
 const routeLines = new Map();   // tour key -> [[lat, lon], ...] or null (straight)
 let routeLinesBusy = false;
+let routeLinesRetry = null;     // timer: ask again when the service was not available
 
 function tourMode(tour) {
   const spec = ((state.settings && state.settings.vehicles) || {})[tour.vehicle] || {};
@@ -803,6 +804,10 @@ function tourMode(tour) {
 }
 function lineKey(tour) {
   return tourMode(tour) + "|" + tour.stops.map(s => `${(+s.lat).toFixed(5)},${(+s.lon).toFixed(5)}`).join(";");
+}
+function retryRouteLines() {
+  if (routeLinesRetry) return;
+  routeLinesRetry = setTimeout(() => { routeLinesRetry = null; fetchRouteLines(); }, 20000);
 }
 function routeLine(tour) {
   return routeLines.get(lineKey(tour)) || tour.stops.map(s => [s.lat, s.lon]);
@@ -821,9 +826,14 @@ async function fetchRouteLines() {
     });
     if (!response.ok) throw new Error(response.status);
     const data = await response.json();
-    keys.forEach((k, i) => routeLines.set(k, (data.lines || [])[i] || null));
+    let later = false;
+    keys.forEach((k, i) => {
+      if ((data.status || [])[i] === "unavailable") later = true;   // not remembered
+      else routeLines.set(k, (data.lines || [])[i] || null);
+    });
+    if (later) retryRouteLines();
   } catch (e) {
-    keys.forEach(k => routeLines.set(k, null));     // keep the straight lines
+    retryRouteLines();                              // straight lines until then
   } finally {
     routeLinesBusy = false;
   }

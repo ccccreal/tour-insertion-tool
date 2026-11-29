@@ -207,16 +207,25 @@ class OsrmRouter:
     def route_line(self, points: list[Point], mode: str) -> list[Point] | None:
         """The driven way through the points in this order, as (lat, lon)
         along the streets (for drawing on the map); None if there is no
-        route or the service is not available."""
+        route or the service is not available (see route_line_status)."""
+        return self.route_line_status(points, mode)[1]
+
+    def route_line_status(self, points: list[Point], mode: str
+                          ) -> tuple[str, list[Point] | None]:
+        """("ok", line), ("no_route", None) or ("unavailable", None): the
+        last one is worth asking again later (service restarting, busy)."""
         stops = [_key(p) for p in points]
         stops = [p for i, p in enumerate(stops) if i == 0 or p != stops[i - 1]]
-        if len(stops) < 2 or not self._up(mode):
-            return None
+        if len(stops) < 2:
+            return "no_route", None
+        if not self._up(mode):
+            return "unavailable", None
         key = (mode, tuple(stops))
         with self._lock:
             if key in self._lines:
                 self._lines.move_to_end(key)
-                return self._lines[key]
+                line = self._lines[key]
+                return ("ok" if line else "no_route"), line
         path = ";".join(f"{p[1]:.5f},{p[0]:.5f}" for p in stops)
         url = (f"{self.urls[mode]}/route/v1/driving/{path}"
                f"?overview=full&geometries=geojson&steps=false")
@@ -228,7 +237,7 @@ class OsrmRouter:
             else:
                 self.last_error = f"{mode}: {error}"
                 self._down_until[mode] = time.monotonic() + self.cooldown_s
-                return None
+                return "unavailable", None
         line = None
         if data.get("code") == "Ok" and data.get("routes"):
             coords = data["routes"][0].get("geometry", {}).get("coordinates") or []
@@ -237,7 +246,7 @@ class OsrmRouter:
             self._lines[key] = line
             while len(self._lines) > self.max_lines:
                 self._lines.popitem(last=False)
-        return line
+        return ("ok" if line else "no_route"), line
 
     def leg(self, a: Point, b: Point, mode: str) -> tuple[float, float] | None:
         """(distance m, time s) on the network; None if there is no route or
