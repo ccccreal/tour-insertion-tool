@@ -91,7 +91,7 @@ docker compose up -d             # http://localhost:8000
 # or: docker build -t tour-insertion . && docker run -p 8000:8000 tour-insertion
 ```
 
-The same image runs on any server. `compose.yaml` publishes the app on
+The same image runs on any server; step by step in [DEPLOY.md](DEPLOY.md). `compose.yaml` publishes the app on
 `127.0.0.1:8000` only, so it is reachable through a reverse proxy with HTTPS
 and logins (e.g. Caddy) and not directly from the internet. The container
 runs as a normal user with a read-only file system and no extra rights;

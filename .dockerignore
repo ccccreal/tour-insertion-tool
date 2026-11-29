@@ -12,3 +12,5 @@ Caddyfile
 legal
 data
 *.egg-info
+deploy
+compose.override.yaml

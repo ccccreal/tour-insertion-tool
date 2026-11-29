@@ -1,0 +1,10 @@
+# Server-only additions to compose.yaml. Copy to /srv/tour-tool/compose.override.yaml
+# (docker compose reads it automatically; it is not in git).
+# Turns on the terms of use: put terms.html, privacy.html, imprint.html in
+# /srv/tour-tool/legal/ first.
+services:
+  tool:
+    environment:
+      TOOL_LEGAL_DIR: /legal
+    volumes:
+      - ./legal:/legal:ro

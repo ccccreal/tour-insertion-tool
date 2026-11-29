@@ -17,5 +17,6 @@ terms_accepted.jsonl
 .env.*
 !.env.example
 Caddyfile
+compose.override.yaml
 deploy/*.local
 legal/

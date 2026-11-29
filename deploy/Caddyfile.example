@@ -1,0 +1,53 @@
+# Caddy in front of the tool: HTTPS, one login per person, short logs.
+# Copy to /etc/caddy/Caddyfile on the server and replace:
+#   tour.example.ch   your domain
+#   name / hash       one line per person: name + output of `caddy hash-password`
+# Never commit the real file (it holds the password hashes).
+
+tour.example.ch {
+	encode zstd gzip
+
+	# Legal pages and health check: no login (imprint must be public,
+	# uptime checks need /api/health)
+	@open path /legal/* /api/legal /api/health
+	handle @open {
+		reverse_proxy 127.0.0.1:8000 {
+			header_up -X-Remote-User
+		}
+	}
+
+	# Everything else: login required
+	handle {
+		basic_auth {
+			name $2a$14$REPLACE_WITH_HASH_FROM_caddy_hash-password
+		}
+		reverse_proxy 127.0.0.1:8000 {
+			# the app records accepted terms per user (TOOL_TRUST_REMOTE_USER=1);
+			# Caddy always overwrites this header, so it cannot be forged
+			header_up X-Remote-User {http.auth.user.id}
+		}
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+
+	# Short logs: IP shortened, no query strings, no headers, kept 14 days.
+	# Authorization headers are redacted by Caddy by default.
+	log {
+		output file /var/log/caddy/tour.log {
+			roll_size 10MiB
+			roll_keep 5
+			roll_keep_for 336h
+		}
+		format filter {
+			request>remote_ip ip_mask 24 48
+			request>client_ip ip_mask 24 48
+			request>uri regexp `\?.*$` ""
+			request>headers delete
+			resp_headers delete
+			user_id delete
+		}
+	}
+}
