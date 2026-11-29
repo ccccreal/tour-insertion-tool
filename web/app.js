@@ -449,7 +449,7 @@ function vehicleRow(name, spec) {
     if (mode.dataset.auto) mode.value = guessMode(e.target.value);
   });
   const row = h("tr", {}, nameCell, h("td", {}, mode), count, cell("v-capacity", spec.capacity, "number"),
-                cell("v-speed", spec.speed_kmh, "number"), h("td", { class: "nowrap" }, up, remove));
+                cell("v-speed", spec.speed_kmh, "number"), h("td", { class: "v-actions" }, up, remove));
   remove.addEventListener("click", () => row.remove());
   up.addEventListener("click", () => { if (row.previousElementSibling) row.parentNode.insertBefore(row, row.previousElementSibling); });
   return row;

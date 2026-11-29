@@ -18,7 +18,7 @@
 html, body { margin: 0; background: var(--bg); color: var(--ink);
   font: 16px/1.55 "Source Sans Pro", "Source Sans 3", system-ui, -apple-system, "Segoe UI", sans-serif; }
 a { color: #7cc0ff; }
-.layout { display: grid; grid-template-columns: 330px 1fr; min-height: 100vh; }
+.layout { display: grid; grid-template-columns: 360px 1fr; min-height: 100vh; }
 
 aside { background: var(--panel); padding: 28px 20px; overflow-y: auto; }
 aside h2 { font-size: 22px; margin: 26px 0 10px; }
@@ -120,12 +120,27 @@ main details > summary { cursor: pointer; margin: 16px 0 8px; font-size: 17px; }
 .leaflet-popup-content .late { color: #d7263d; font-weight: 700; }
 
 /* Vehicle types in the sidebar */
-table.vehicles { width: 100%; margin-bottom: 8px; }
-table.vehicles th { font-size: 12px; font-weight: 400; padding: 2px 4px; }
-table.vehicles td { padding: 2px 4px; border: 0; }
-table.vehicles input { width: 100%; box-sizing: border-box; padding: 4px 6px; font-size: 13px; }
-table.vehicles .v-name { min-width: 80px; }
-table.vehicles select { width: 100%; box-sizing: border-box; padding: 3px 4px; font-size: 13px; }
+/* fixed column widths (colgroup in index.html), so that the numbers stay
+   readable in the narrow sidebar; the name takes the rest */
+table.vehicles { width: 100%; margin-bottom: 8px; table-layout: fixed; border-collapse: collapse; }
+table.vehicles col.c-mode { width: 72px; }
+table.vehicles col.c-num { width: 44px; }
+table.vehicles col.c-act { width: 28px; }
+table.vehicles th { font-size: 12px; font-weight: 400; padding: 2px 3px; line-height: 1.2;
+                    text-align: left; vertical-align: bottom; }
+table.vehicles td { padding: 2px 3px; border: 0; vertical-align: middle; }
+table.vehicles input, table.vehicles select {
+  width: 100%; box-sizing: border-box; padding: 5px 6px; font-size: 13px; border-radius: 6px; }
+/* no spin buttons: they take the whole width of a small field */
+table.vehicles input[type=number] { -moz-appearance: textfield; appearance: textfield; text-align: right; }
+table.vehicles input[type=number]::-webkit-inner-spin-button,
+table.vehicles input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+table.vehicles select { -webkit-appearance: none; appearance: none; padding-right: 14px; cursor: pointer;
+  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%),
+                    linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position: right 7px center, right 3px center; background-size: 4px 4px; background-repeat: no-repeat; }
+table.vehicles td.v-actions { display: flex; flex-direction: column; gap: 2px; }
+table.vehicles td.v-actions .small-button { padding: 0 4px; font-size: 10px; line-height: 14px; }
 
 /* Pickup stops: inverted marker (see stopIcon) */
 .stop-icon { position: relative; }
