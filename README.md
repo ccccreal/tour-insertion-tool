@@ -367,16 +367,6 @@ Detour factor and speed are assumptions, not measured for any city.
   constant speed (default 15 km/h), not measured for any city
   (`--detour-factor`, `--speed`).
 
-## Roadmap
-
-1. ~~Core: insertion, schedule, feasibility, CLI~~
-2. ~~Geocoding: France (IGN Géoplateforme, BAN), Switzerland (swisstopo)~~
-3. ~~Map of the new tours~~
-4. ~~Web app (API + JavaScript page with drag & drop)~~
-5. ~~Optional reordering within each tour~~
-6. ~~End at a connection point; vehicles with capacity; pickups and drops~~
-7. Optional: street-network travel times (OSRM)
-
 ## Example data
 
 All example data is **invented**. No real customer data is used or stored in
