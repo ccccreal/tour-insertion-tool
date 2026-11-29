@@ -835,10 +835,13 @@ function routeLine(tour) {
   return routeLines.get(lineKey(tour)) || tour.stops.map(s => [s.lat, s.lon]);
 }
 async function fetchRouteLines() {
-  if (routeLinesBusy || !(state.travel && state.travel.configured)) return;
+  // while a retry is waiting, only the timer asks again (else every
+  // redraw would ask at once, in a loop)
+  if (routeLinesBusy || routeLinesRetry || !(state.travel && state.travel.configured)) return;
   const missing = state.tours.filter(tr => tr.stops.length > 1 && !routeLines.has(lineKey(tr)));
   if (!missing.length) return;
   const keys = missing.map(lineKey);
+  let drawn = false;
   routeLinesBusy = true;
   try {
     const response = await fetch("api/route-lines", {
@@ -848,12 +851,12 @@ async function fetchRouteLines() {
     });
     if (!response.ok) throw new Error(response.status);
     const data = await response.json();
-    let later = false;
     keys.forEach((k, i) => {
-      if ((data.status || [])[i] === "unavailable") later = true;   // not remembered
-      else routeLines.set(k, (data.lines || [])[i] || null);
+      if ((data.status || [])[i] === "unavailable") return;          // not remembered
+      routeLines.set(k, (data.lines || [])[i] || null);
+      if ((data.lines || [])[i]) drawn = true;
     });
-    if (later) retryRouteLines();
+    if (keys.some(k => !routeLines.has(k))) retryRouteLines();
   } catch (e) {
     retryRouteLines();                              // straight lines until then
   } finally {
@@ -861,7 +864,7 @@ async function fetchRouteLines() {
   }
   if (routeLines.size > 500)
     [...routeLines.keys()].slice(0, routeLines.size - 500).forEach(k => routeLines.delete(k));
-  renderMap();
+  if (drawn) renderMap();                           // only when there is something new
 }
 
 // Before planning: the stops not yet in a tour by hand, as grey dots.

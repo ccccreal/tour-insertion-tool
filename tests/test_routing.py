@@ -272,3 +272,11 @@ def test_stops_outside_the_network_are_crow_fly():
     assert (stats.routed, stats.fallback) == (1, 1)
     assert router.route_line_status([A, outside], BICYCLE) == ("no_route", None)
     assert router.route_line_status([A, B], BICYCLE)[0] == "ok"
+
+
+def test_one_place_only_needs_no_request():
+    fake = FakeOsrm()
+    router = OsrmRouter(URLS, fetch=fake)
+    router.prefetch([A, A], AUTO)                     # a tour by hand: depot only
+    assert not fake.calls and router.available
+    assert router.leg(A, A, AUTO) == (0.0, 0.0)

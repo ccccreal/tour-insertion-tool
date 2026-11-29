@@ -148,6 +148,8 @@ class OsrmRouter:
                ) -> list[list[tuple[float, float] | None]]:
         """(distance m, time s) per pair, None = no route; rows = sources."""
         coords = list(dict.fromkeys([*sources, *targets]))
+        if len(coords) < 2:                 # one place only: OSRM refuses a 1-point table
+            return [[(0.0, 0.0) for _ in targets] for _ in sources]
         index = {p: i for i, p in enumerate(coords)}
         path = ";".join(f"{p[1]:.5f},{p[0]:.5f}" for p in coords)
         url = (f"{self.urls[mode]}/table/v1/driving/{path}"
