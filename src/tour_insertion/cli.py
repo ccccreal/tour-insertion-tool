@@ -18,7 +18,7 @@ from tour_insertion.csv_io import (format_time, parse_time, read_rows, write_geo
                                    write_unplaced)
 from tour_insertion.geocoding import Geocoder
 from tour_insertion.load import max_load, over_capacity
-from tour_insertion.routing import ValhallaRouter
+from tour_insertion.routing import AUTO, BICYCLE, OsrmRouter
 from tour_insertion.pipeline import InputError, Settings, make_geocoder, plan_new, run
 from tour_insertion.stop_import import Template, order_rows
 
@@ -72,11 +72,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--geocode-cache", type=Path,
                    default=Path(".geocode_cache.json"),
                    help="cache file for geocoding results")
-    p.add_argument("--router-url", default=os.environ.get("TOOL_ROUTER_URL", ""),
+    p.add_argument("--osrm-bike", default=os.environ.get("TOOL_OSRM_BIKE_URL", ""),
                    metavar="URL",
-                   help="Valhalla server for travel times on the street network, "
-                        "e.g. http://localhost:8002 (default: $TOOL_ROUTER_URL; "
-                        "none = crow-fly x detour factor)")
+                   help="OSRM service with the cargo bike profile for travel times on the "
+                        "street network, e.g. http://localhost:5001 "
+                        "(default: $TOOL_OSRM_BIKE_URL; none = crow-fly x detour factor)")
+    p.add_argument("--osrm-car", default=os.environ.get("TOOL_OSRM_CAR_URL", ""),
+                   metavar="URL", help="the same for cars (default: $TOOL_OSRM_CAR_URL)")
     return p
 
 
@@ -120,7 +122,8 @@ def main(argv: list[str] | None = None, geocoder: Geocoder | None = None) -> int
     except ValueError as error:
         raise SystemExit(f"bad time: {error}") from error
     geocoder = geocoder or make_geocoder(settings, args.geocode_cache)
-    router = ValhallaRouter(args.router_url) if args.router_url else None
+    router = (OsrmRouter({BICYCLE: args.osrm_bike, AUTO: args.osrm_car})
+              if args.osrm_bike or args.osrm_car else None)
     try:
         if args.stops:
             if args.tours or args.orders:

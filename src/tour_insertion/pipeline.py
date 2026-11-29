@@ -48,7 +48,7 @@ from tour_insertion.optimize import improve_tour, moved_stops
 from tour_insertion.planner import REASON_NO_TOURS, Unplaced, insert_orders
 from tour_insertion.schedule import forward_pass
 from tour_insertion.routing import (BICYCLE, RouteStats, RoutedModel, RoutingError,
-                                    ValhallaRouter, mode_of)
+                                    OsrmRouter, mode_of)
 from tour_insertion.traveltime import CachedModel, CrowFlyModel, TravelModel
 
 
@@ -101,7 +101,7 @@ class Settings:
 
 
 def apply_vehicles(tours: Mapping[str, Tour], settings: Settings,
-                   router: ValhallaRouter | None = None, stats: RouteStats | None = None
+                   router: OsrmRouter | None = None, stats: RouteStats | None = None
                    ) -> tuple[dict[str, Tour], TravelModel, dict[str, TravelModel]]:
     """Set each tour's capacity from its vehicle type and build the travel
     model per tour (vehicles may have their own speed).
@@ -138,7 +138,7 @@ def apply_vehicles(tours: Mapping[str, Tour], settings: Settings,
     return out, model, models
 
 
-def warm_routes(router: ValhallaRouter | None, stats: RouteStats, points,
+def warm_routes(router: OsrmRouter | None, stats: RouteStats, points,
                 models: Mapping[str, TravelModel], default: TravelModel) -> None:
     """Fetch the network distances between all points at once (one matrix
     per vehicle mode). A failure is noted in stats; planning goes on with
@@ -146,15 +146,16 @@ def warm_routes(router: ValhallaRouter | None, stats: RouteStats, points,
     if router is None:
         return
     points = list(points)
-    profiles = {(m.mode, m.speed_kmh) for m in [default, *models.values()]
-                if isinstance(m, RoutedModel)}
+    modes = {m.mode for m in [default, *models.values()] if isinstance(m, RoutedModel)}
     deadline = time.monotonic() + router.budget_s
-    for mode, speed in sorted(profiles):
+    for mode in sorted(modes):
+        if not router.serves(mode):
+            stats.error = f"no routing service for {mode}"
+            continue
         try:
-            router.prefetch(points, mode, speed, deadline)
+            router.prefetch(points, mode, deadline)
         except RoutingError as error:
             stats.error = str(error)
-            break
 
 
 def tour_points(tours: Mapping[str, Tour], *more) -> list:
@@ -241,7 +242,7 @@ def geocode_rows(tour_rows: list[dict], order_rows: list[dict],
 
 
 def run(tour_rows: list[dict], order_rows: list[dict], settings: Settings,
-        geocoder: Geocoder | None = None, router: ValhallaRouter | None = None) -> RunResult:
+        geocoder: Geocoder | None = None, router: OsrmRouter | None = None) -> RunResult:
     """Insert orders into tours. `rows` are dicts as read from the CSV
     files; rows without lat/lon are geocoded (and changed in place)."""
     if not tour_rows:
@@ -431,7 +432,7 @@ def prepare_stops(order_rows: list[dict], settings: Settings, geocoder: Geocoder
 
 def plan_new(order_rows: list[dict], settings: Settings, geocoder: Geocoder | None = None,
              no_address: list[dict] = (), fixed: Mapping[str, Tour] | None = None,
-             router: ValhallaRouter | None = None) -> RunResult:
+             router: OsrmRouter | None = None) -> RunResult:
     """Plan tours from scratch: every vehicle starts with an empty tour
     (start -> end), all stops are inserted with the same cheapest insertion
     as for overnight orders, then every tour is improved.

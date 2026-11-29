@@ -78,7 +78,7 @@ from tour_insertion.model import Schedule, Stop, Tour
 from tour_insertion.pipeline import (DEFAULT_VEHICLES, InputError, RunResult, Settings,
                                      apply_vehicles, make_geocoder, plan_new, prepare_stops,
                                      run, tour_points, warm_routes)
-from tour_insertion.routing import MODES, RouteStats, ValhallaRouter
+from tour_insertion.routing import AUTO, BICYCLE, MODES, OsrmRouter, RouteStats
 from tour_insertion.stop_import import (REASON_NO_ADDRESS, Template, inspect, read_tables,
                                         stops_template_csv, stops_template_xlsx, table_to_csv)
 from tour_insertion.stop_import import order_rows as import_rows
@@ -183,7 +183,7 @@ def stop_from_json(d: dict) -> Stop:
 
 
 def tours_from_json(data: list | None, settings: Settings,
-                    router: ValhallaRouter | None = None, stats: RouteStats | None = None,
+                    router: OsrmRouter | None = None, stats: RouteStats | None = None,
                     extra=()) -> tuple[dict[str, Tour], set[str], CrowFlyModel, dict]:
     """Tours as sent by the page; capacity and speed come from the vehicle
     types in the settings (same rules as for a planning run). With a router
@@ -314,20 +314,22 @@ def result_json(r: RunResult, settings: Settings, mode: str = "insert") -> dict:
 # App
 # --------------------------------------------------------------------------
 
-def make_router() -> ValhallaRouter | None:
-    """Street-network routing from TOOL_ROUTER_URL (Valhalla); None = crow-fly."""
-    url = os.environ.get("TOOL_ROUTER_URL", "").strip()
-    if not url:
+def make_router() -> OsrmRouter | None:
+    """Street-network routing (OSRM) from TOOL_OSRM_BIKE_URL and
+    TOOL_OSRM_CAR_URL; neither set = crow-fly."""
+    urls = {BICYCLE: os.environ.get("TOOL_OSRM_BIKE_URL", "").strip(),
+            AUTO: os.environ.get("TOOL_OSRM_CAR_URL", "").strip()}
+    if not any(urls.values()):
         return None
-    return ValhallaRouter(url, max_pairs=int(os.environ.get("TOOL_ROUTER_MAX_PAIRS", "2500")),
-                          timeout=float(os.environ.get("TOOL_ROUTER_TIMEOUT", "60")),
-                          budget_s=float(os.environ.get("TOOL_ROUTER_BUDGET", "120")))
+    return OsrmRouter(urls, max_coords=int(os.environ.get("TOOL_OSRM_MAX_COORDS", "500")),
+                      timeout=float(os.environ.get("TOOL_OSRM_TIMEOUT", "30")),
+                      budget_s=float(os.environ.get("TOOL_OSRM_BUDGET", "60")))
 
 
 def create_app(geocoder_factory: Callable[[Settings], Geocoder] | None = None,
-               router: ValhallaRouter | None | str = "env") -> FastAPI:
+               router: OsrmRouter | None | str = "env") -> FastAPI:
     """The FastAPI app. `geocoder_factory` and `router` are replaced in tests
-    (router "env": from TOOL_ROUTER_URL)."""
+    (router "env": from the TOOL_OSRM_* variables)."""
     router = make_router() if router == "env" else router
     mode = os.environ.get("TOOL_GEOCODE_CACHE_MODE", "file").strip().lower()
     if mode not in ("file", "memory", "off"):

@@ -1,52 +1,58 @@
-"""Street-network routing (Valhalla) with a fake service, no network."""
+"""Street-network routing (OSRM) with a fake service, no network."""
 
 from __future__ import annotations
 
 import json
+import time
+import urllib.parse
 from pathlib import Path
 
 import pytest
 
-from tour_insertion.routing import (AUTO, BICYCLE, RouteStats, RoutedModel, RoutingError,
-                                    ValhallaRouter, guess_mode, mode_of)
+from tour_insertion.routing import (AUTO, BICYCLE, BIKE_FLAT_KMH, OsrmRouter, RouteStats,
+                                    RoutedModel, RoutingError, guess_mode, mode_of)
 from tour_insertion.traveltime import CrowFlyModel, haversine_m
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
+URLS = {BICYCLE: "http://osrm-bike:5000", AUTO: "http://osrm-car:5000"}
 
 
-class FakeValhalla:
-    """Answers /sources_to_targets like Valhalla: network distance = 1.25 x
-    crow-fly; bicycles need 50 % more time going north ("uphill")."""
+class FakeOsrm:
+    """Answers /table like OSRM: network distance = 1.25 x crow-fly;
+    bikes need 50 % more time going north ("uphill")."""
 
-    def __init__(self, compact: bool = False, fail: bool = False, no_route=()):
-        self.compact, self.fail, self.no_route = compact, fail, set(no_route)
+    def __init__(self, fail: bool = False, no_route=()):
+        self.fail, self.no_route = fail, set(no_route)
         self.calls: list[dict] = []
 
-    def leg(self, a, b, body):
-        d = haversine_m(a, b) * 1.25
-        if body["costing"] == BICYCLE:
-            speed = body["costing_options"][BICYCLE]["cycling_speed"] * 1000 / 3600
-            t = d / speed * (1.5 if b[0] > a[0] else 1.0)
-        else:
-            t = d / (50 * 1000 / 3600)
-        return d / 1000, t
-
-    def __call__(self, path, body):
-        assert path == "/sources_to_targets"
-        self.calls.append(body)
+    def __call__(self, url):
+        parsed = urllib.parse.urlsplit(url)
+        base = f"{parsed.scheme}://{parsed.netloc}"
+        mode = {v: k for k, v in URLS.items()}[base]
+        assert parsed.path.startswith("/table/v1/driving/")
+        coords = [tuple(map(float, c.split(",")))[::-1]
+                  for c in parsed.path.rsplit("/", 1)[1].split(";")]
+        query = urllib.parse.parse_qs(parsed.query)
+        assert query["annotations"] == ["duration,distance"]
+        src = [coords[int(i)] for i in query["sources"][0].split(";")]
+        dst = [coords[int(i)] for i in query["destinations"][0].split(";")]
+        self.calls.append({"mode": mode, "coords": len(coords), "sources": len(src),
+                           "targets": len(dst)})
         if self.fail:
             raise RoutingError("connection refused")
-        src = [(p["lat"], p["lon"]) for p in body["sources"]]
-        dst = [(p["lat"], p["lon"]) for p in body["targets"]]
-        legs = [[None if (a, b) in self.no_route else self.leg(a, b, body) for b in dst]
-                for a in src]
-        if self.compact:
-            return {"sources_to_targets": {
-                "distances": [[c and c[0] for c in row] for row in legs],
-                "durations": [[c and c[1] for c in row] for row in legs]}}
-        return {"sources_to_targets": [
-            [{"from_index": i, "to_index": j, "distance": c and c[0], "time": c and c[1]}
-             for j, c in enumerate(row)] for i, row in enumerate(legs)]}
+        dist, dur = [], []
+        for a in src:
+            drow, trow = [], []
+            for b in dst:
+                if (a, b) in self.no_route:
+                    drow.append(None); trow.append(None)
+                    continue
+                d = haversine_m(a, b) * 1.25
+                speed = BIKE_FLAT_KMH / 3.6 if mode == BICYCLE else 50 / 3.6
+                drow.append(d)
+                trow.append(d / speed * (1.5 if mode == BICYCLE and b[0] > a[0] else 1.0))
+            dist.append(drow); dur.append(trow)
+        return {"code": "Ok", "distances": dist, "durations": dur}
 
 
 A, B, C = (47.50, 8.72), (47.51, 8.72), (47.50, 8.74)
@@ -58,28 +64,24 @@ def model(router, mode, kmh=15.0, stats=None):
                        stats if stats is not None else RouteStats())
 
 
-@pytest.mark.parametrize("compact", [False, True])
-def test_both_answer_formats(compact):
-    fake = FakeValhalla(compact=compact)
-    router = ValhallaRouter("http://valhalla:8002", fetch=fake)
-    d, t = router.leg(A, B, BICYCLE, 15)
+def test_table_answer_is_read():
+    router = OsrmRouter(URLS, fetch=FakeOsrm())
+    d, t = router.leg(A, B, BICYCLE)
     assert d == pytest.approx(haversine_m(A, B) * 1.25)
-    assert t == pytest.approx(d / (15 / 3.6) * 1.5)
+    assert t == pytest.approx(d / (BIKE_FLAT_KMH / 3.6) * 1.5)
 
 
-def test_bicycle_uses_valhalla_time_with_hills_and_vehicle_speed():
-    fake = FakeValhalla()
-    router = ValhallaRouter("http://x", fetch=fake)
+def test_bicycle_time_with_hills_scaled_to_the_vehicle_speed():
+    router = OsrmRouter(URLS, fetch=FakeOsrm())
     bike = model(router, BICYCLE, 12)
     up, down = bike.travel_exact(A, B), bike.travel_exact(B, A)
     assert up == pytest.approx(1.5 * down)                         # north = uphill
+    # the profile is made for 15 km/h; a 12 km/h bike needs 15/12 of the time
     assert down == pytest.approx(haversine_m(A, B) * 1.25 / (12 * 1000 / 60))
-    options = fake.calls[0]["costing_options"][BICYCLE]
-    assert options["cycling_speed"] == 12 and options["bicycle_type"] == "City"
 
 
 def test_car_time_is_network_distance_over_vehicle_speed():
-    router = ValhallaRouter("http://x", fetch=FakeValhalla())
+    router = OsrmRouter(URLS, fetch=FakeOsrm())
     car = model(router, AUTO, 20)
     assert car.travel_exact(A, B) == pytest.approx(car.travel_exact(B, A))
     assert car.travel_exact(A, B) == pytest.approx(
@@ -87,55 +89,79 @@ def test_car_time_is_network_distance_over_vehicle_speed():
     assert car.travel_min(A, B) == int(-(-car.travel_exact(A, B) // 1))
 
 
-def test_profiles_are_cached_separately():
-    fake = FakeValhalla()
-    router = ValhallaRouter("http://x", fetch=fake)
-    router.prefetch([A, B, C], BICYCLE, 15)
-    router.prefetch([A, B, C], BICYCLE, 15)                     # cached
-    assert len(fake.calls) == 1
-    router.prefetch([A, B, C], BICYCLE, 10)                     # other speed
-    router.prefetch([A, B, C], AUTO, 20)
-    router.prefetch([A, B, C], AUTO, 30)                        # car: speed not asked
-    assert len(fake.calls) == 3
-    assert "costing_options" not in fake.calls[-1]
+def test_one_request_per_mode_and_cache():
+    fake = FakeOsrm()
+    router = OsrmRouter(URLS, fetch=fake)
+    router.prefetch([A, B, C], BICYCLE)
+    router.prefetch([A, B, C], BICYCLE)                         # cached
+    router.prefetch([A, B, C], AUTO)
+    assert [c["mode"] for c in fake.calls] == [BICYCLE, AUTO]
+    assert fake.calls[0]["coords"] == 3                         # shared coordinates
 
 
 def test_big_matrices_are_split():
-    fake = FakeValhalla()
-    router = ValhallaRouter("http://x", fetch=fake, max_pairs=4)
+    fake = FakeOsrm()
+    router = OsrmRouter(URLS, fetch=fake, max_coords=4)
     points = [(47.5 + i / 100, 8.72) for i in range(5)]
     router.prefetch(points, AUTO)
-    assert all(len(c["sources"]) * len(c["targets"]) <= 4 for c in fake.calls)
+    assert len(fake.calls) > 1 and all(c["coords"] <= 4 for c in fake.calls)
     for a in points:
         for b in points:
-            assert router.leg(a, b, AUTO, 0) is not None
+            assert router.leg(a, b, AUTO) is not None
     calls = len(fake.calls)
-    router.leg(points[0], points[4], AUTO, 0)
+    router.leg(points[0], points[4], AUTO)
     assert len(fake.calls) == calls                             # all from the cache
+
+
+def test_one_added_point_costs_a_row_and_a_column():
+    fake = FakeOsrm()
+    router = OsrmRouter(URLS, fetch=fake)
+    points = [(47.5 + i / 100, 8.72) for i in range(6)]
+    router.prefetch(points, AUTO)
+    extra = (47.45, 8.70)
+    router.prefetch([*points, extra], AUTO)
+    shapes = [(c["sources"], c["targets"]) for c in fake.calls[1:]]
+    assert shapes == [(1, 7), (6, 1)]
+    assert len(fake.calls) == 3
 
 
 def test_fallback_to_crow_fly_when_down_or_no_route():
     stats = RouteStats()
-    down = ValhallaRouter("http://x", fetch=FakeValhalla(fail=True))
+    down = OsrmRouter(URLS, fetch=FakeOsrm(fail=True))
     bike = model(down, BICYCLE, 15, stats)
     crow = CrowFlyModel(1.3, 250)
     assert bike.travel_exact(A, B) == pytest.approx(crow.travel_exact(A, B))
     assert stats.fallback == 1 and not down.available
     out = stats.json(down)
     assert out["source"] == "crow_fly" and "refused" in out["error"]
-    # while down, no new request is made (cool-down)
-    calls = len(down.fetch.calls)
+    calls = len(down.fetch.calls)                                # cool-down: no new request
     bike.travel_exact(A, C)
     assert len(down.fetch.calls) == calls
 
     stats = RouteStats()
-    router = ValhallaRouter("http://x", fetch=FakeValhalla(no_route={(A, C)}))
+    router = OsrmRouter(URLS, fetch=FakeOsrm(no_route={(A, C)}))
     car = model(router, AUTO, 20, stats)
     assert car.distance_m(A, C) == pytest.approx(1.3 * haversine_m(A, C))
     car.distance_m(A, B)
     assert (stats.routed, stats.fallback) == (1, 1)
     assert stats.json(router)["source"] == "network"
     assert model(router, AUTO).distance_m(A, A) == 0
+
+
+def test_mode_without_service_is_crow_fly():
+    router = OsrmRouter({BICYCLE: URLS[BICYCLE]}, fetch=FakeOsrm())
+    assert router.serves(BICYCLE) and not router.serves(AUTO)
+    car = model(router, AUTO, 20)
+    assert car.distance_m(A, B) == pytest.approx(1.3 * haversine_m(A, B))
+
+
+def test_time_budget_falls_back_to_crow_fly():
+    fake = FakeOsrm()
+    router = OsrmRouter(URLS, fetch=fake, max_coords=4)
+    points = [(47.5 + i / 100, 8.72) for i in range(5)]
+    with pytest.raises(RoutingError, match="too slow"):
+        router.prefetch(points, AUTO, deadline=time.monotonic() - 1)
+    assert not router.available and not fake.calls
 
 
 def test_mode_from_vehicle_name_or_setting():
@@ -156,9 +182,8 @@ def test_server_plans_on_the_street_network():
     from test_server import WINTERTHUR_DEPOT
     from tour_insertion.server import create_app
 
-    fake = FakeValhalla()
-    router = ValhallaRouter("http://x", fetch=fake)
-    client = TestClient(create_app(router=router))
+    fake = FakeOsrm()
+    client = TestClient(create_app(router=OsrmRouter(URLS, fetch=fake)))
     assert client.get("/api/routing").json()["source"] == "network"
     settings = {"depot": WINTERTHUR_DEPOT,
                 "vehicles": {"Lastenvelo": {"capacity": None, "speed_kmh": 15},
@@ -171,40 +196,13 @@ def test_server_plans_on_the_street_network():
     body = r.json()
     assert body["travel"]["source"] == "network" and body["travel"]["fallback"] == 0
     assert body["travel"]["routed"] > 0
-    assert {c["costing"] for c in fake.calls} >= {BICYCLE}
+    assert BICYCLE in {c["mode"] for c in fake.calls}
 
     out = client.post("/api/schedule", json={"settings": body["settings"],
                                              "tours": body["tours"]}).json()
     assert out["travel"]["source"] == "network"
     assert [t["duration"] for t in out["tours"]] == [t["duration"] for t in body["tours"]]
 
-    # vehicle mode is checked
     bad = dict(settings, vehicles={"X": {"mode": "boat"}})
     r = client.post("/api/schedule", json={"settings": bad, "tours": []})
     assert r.status_code == 400
-
-
-def test_one_added_point_costs_a_row_and_a_column():
-    fake = FakeValhalla()
-    router = ValhallaRouter("http://x", fetch=fake)
-    points = [(47.5 + i / 100, 8.72) for i in range(6)]
-    router.prefetch(points, AUTO)
-    assert len(fake.calls) == 1
-    extra = (47.45, 8.70)
-    router.prefetch([*points, extra], AUTO)
-    shapes = [(len(c["sources"]), len(c["targets"])) for c in fake.calls[1:]]
-    assert shapes == [(1, 7), (6, 1)]
-    for a in [*points, extra]:
-        for b in [*points, extra]:
-            assert router.leg(a, b, AUTO, 0) is not None
-    assert len(fake.calls) == 3
-
-
-def test_time_budget_falls_back_to_crow_fly():
-    import time as clock
-    fake = FakeValhalla()
-    router = ValhallaRouter("http://x", fetch=fake, max_pairs=4)
-    points = [(47.5 + i / 100, 8.72) for i in range(5)]
-    with pytest.raises(RoutingError, match="too slow"):
-        router.prefetch(points, AUTO, deadline=clock.monotonic() - 1)
-    assert not router.available and not fake.calls

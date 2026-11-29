@@ -20,9 +20,11 @@ services:
       # short: one line per request with shortened IP; off: no access log
       # (behind Caddy, its log is enough)
       TOOL_ACCESS_LOG: ${TOOL_ACCESS_LOG:-short}
-      # Valhalla for travel times on the street network, e.g.
-      # http://valhalla:8002 (DEPLOY.md section 8); empty = crow-fly
-      TOOL_ROUTER_URL: ${TOOL_ROUTER_URL:-}
+      # OSRM services for travel times on the street network, e.g.
+      # http://osrm-bike:5000 (DEPLOY.md section 8); empty = crow-fly
+      TOOL_OSRM_BIKE_URL: ${TOOL_OSRM_BIKE_URL:-}
+      TOOL_OSRM_CAR_URL: ${TOOL_OSRM_CAR_URL:-}
+      TOOL_OSRM_MAX_COORDS: ${TOOL_OSRM_MAX_COORDS:-500}
     volumes:
       - tool-data:/data
       # - ./legal:/legal:ro        # with TOOL_LEGAL_DIR=/legal

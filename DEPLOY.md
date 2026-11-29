@@ -191,71 +191,55 @@ sudo docker compose up -d
 On the next visit every user accepts the terms once; the footer links the
 three pages. Any change to `terms.html` asks everyone again.
 
-## 8. Street network routing (Valhalla)
+## 8. Street network routing (OSRM)
 
 Without it, travel times are crow-fly x detour factor. With it, the tool
-asks a [Valhalla](https://github.com/valhalla/valhalla) service on the same
-server (OpenStreetMap data of Switzerland, with elevation):
+asks two [OSRM](https://github.com/Project-OSRM/osrm-backend) services on
+the same server (OpenStreetMap data of Switzerland):
 
-- cargo bikes: Valhalla's bicycle time on cycle routes, with the vehicle's
-  speed as the speed on flat ground; slower uphill, faster downhill, and
-  steep climbs are avoided where a flatter way is not much longer;
-- cars: road distance / the vehicle's average speed.
+- cargo bike (`deploy/osrm/cargobike.lua`): cycle routes, no steps, and the
+  slope of every street from swisstopo's terrain model (swissALTIRegio):
+  slower uphill (a rider without motor keeps a steady power), a bit faster
+  downhill (at most 22 km/h), steep climbs avoided where a flatter way is
+  not much longer. Times are made for 15 km/h on flat ground and scaled to
+  each vehicle's speed;
+- car: road distance / the vehicle's average speed.
 
-Only coordinates go to Valhalla, inside the server; no addresses, and
-nothing leaves the machine. A leg without a route (or Valhalla down) falls
-back to crow-fly, and the page says so.
+Only coordinates go to OSRM, inside the server. A leg without a route (or
+OSRM down) falls back to crow-fly, and the page says so. 150 stops x 150
+stops take well under a second.
 
-The first build (map + elevation tiles) needs about 3 GB of memory for
-an hour or so. On a 2 GB server add a swap file for the build only:
-
-```bash
-sudo fallocate -l 4G /swapfile && sudo chmod 600 /swapfile
-sudo mkswap /swapfile && sudo swapon /swapfile
-sudo mkdir -p /srv/valhalla && sudo chmod 777 /srv/valhalla
-```
-
-Add the `valhalla` service and `TOOL_ROUTER_URL` to `compose.override.yaml`
-(see `deploy/compose.override.yaml.example`), with `force_rebuild: "True"`
-for the first start only, then:
+**Preparing the networks needs about 8 GB memory**, more than the server
+has, so it runs on your computer with Docker (Docker Desktop on a Mac; give
+it 8 GB under Settings > Resources). Once, and again for new map data
+(every 1-3 months is plenty; the elevation is kept):
 
 ```bash
-sudo docker compose up -d
-sudo docker compose logs -f valhalla          # until the service answers
-curl -s http://127.0.0.1:8002/status          # {"version": ...}
+cd ~/Documents/tour_insertion_tool
+./deploy/osrm/build.sh                     # 30-60 min, result in ~/tour-tool-osrm
+./deploy/osrm/build.sh --upload tour-tool  # copy to /srv/osrm and restart OSRM
 ```
 
-Afterwards: remove the `force_rebuild` line, `sudo docker compose up -d`,
-and switch the swap off again (uploads must stay in memory, not on disk):
+The upload keeps the previous networks in `/srv/osrm/prev`; delete them once
+the new ones work (`rm -rf /srv/osrm/prev`).
 
-```bash
-sudo swapoff /swapfile && sudo rm /swapfile
-```
+First time on the server: `sudo mkdir -p /srv/osrm && sudo chown ubuntu: /srv/osrm`,
+then the upload above, then add the `osrm-bike` / `osrm-car` services and the
+`TOOL_OSRM_*` lines to `compose.override.yaml` (see
+`deploy/compose.override.yaml.example`) and `sudo docker compose up -d`.
 
-Valhalla answers at most 2500 pairs per matrix request by default. A plan
-with 140 stops needs 140 x 140 pairs; split into small requests this
-costs several times more in total. Raise the limit (the service reads it at
-start):
-
-```bash
-sudo cp /srv/valhalla/valhalla.json /srv/valhalla/valhalla.json.bak
-sudo python3 -c 'import json; p="/srv/valhalla/valhalla.json"; c=json.load(open(p)); c["service_limits"]["max_matrix_location_pairs"]=40000; json.dump(c, open(p, "w"), indent=2)'
-sudo docker compose restart valhalla
-```
-
-and set `TOOL_ROUTER_MAX_PAIRS: "40000"` next to `TOOL_ROUTER_URL`. The
-tool gives routing `TOOL_ROUTER_BUDGET` seconds per run (default 120);
-whatever is not fetched by then is crow-fly, with a warning on the page.
+OSRM reads the network files on demand (`--mmap`), so it needs little memory;
+each service is limited to 900 MB and restarts by itself if it ever needs
+more.
 
 Check from the server:
 
 ```bash
-curl -s http://127.0.0.1:8002/sources_to_targets -d '{"sources":[{"lat":47.3769,"lon":8.5417}],
-  "targets":[{"lat":47.3600,"lon":8.5600}],"costing":"bicycle","units":"kilometers"}'
+curl -s "http://127.0.0.1:5001/route/v1/driving/8.5403,47.3779;8.4919,47.3497?overview=false" | head -c 300; echo
+curl -s "http://127.0.0.1:5001/route/v1/driving/8.4919,47.3497;8.5403,47.3779?overview=false" | head -c 300; echo
 ```
 
-New map data (monthly, with the routine in section 9): set
-`force_rebuild: "True"` again with swap on, as above.
+(main station to Uetliberg and back: "duration" uphill clearly longer).
 
 ## 9. Day to day
 
@@ -269,7 +253,7 @@ New map data (monthly, with the routine in section 9): set
 | web log | `sudo tail -n 20 /var/log/caddy/tour.log` |
 | reboot needed? | `cat /var/run/reboot-required` |
 | failed logins (someone guessing?) | `sudo grep -c '"status":401' /var/log/caddy/tour.log` |
-| is routing up? | `curl -s http://127.0.0.1:8002/status` (the page warns when it falls back to crow-fly) |
+| is routing up? | `sudo docker compose ps` (osrm-bike, osrm-car "Up"); the page warns when it falls back to crow-fly |
 
 ## 10. What to keep outside the server
 

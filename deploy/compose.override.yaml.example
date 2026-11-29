@@ -1,38 +1,44 @@
 # Server-only additions to compose.yaml. Copy to /srv/tour-tool/compose.override.yaml
 # (docker compose reads it automatically; it is not in git).
 # Turns on the terms of use (put terms.html, privacy.html, imprint.html in
-# /srv/tour-tool/legal/ first) and the street-network routing.
+# /srv/tour-tool/legal/ first) and the street-network routing (OSRM).
 services:
   tool:
     environment:
       TOOL_LEGAL_DIR: /legal
       TOOL_ACCESS_LOG: "off"
       # travel times on the street network (section 8 of DEPLOY.md)
-      TOOL_ROUTER_URL: http://valhalla:8002
-      # same as service_limits.max_matrix_location_pairs in valhalla.json
-      TOOL_ROUTER_MAX_PAIRS: "40000"
+      TOOL_OSRM_BIKE_URL: http://osrm-bike:5000
+      TOOL_OSRM_CAR_URL: http://osrm-car:5000
+      TOOL_OSRM_MAX_COORDS: "1000"
     volumes:
       - ./legal:/legal:ro
 
-  # Valhalla routing, Switzerland, with elevation (hills for cargo bikes).
-  # Reachable only from the tool and from the server itself.
-  valhalla:
-    image: ghcr.io/valhalla/valhalla-scripted:latest
+  # OSRM street networks, prepared on your computer (deploy/osrm/build.sh)
+  # and copied to /srv/osrm. Reachable only from the tool; 127.0.0.1 ports
+  # for checks from the server itself.
+  osrm-bike:
+    image: ghcr.io/project-osrm/osrm-backend:v6.0.0
+    command: osrm-routed --algorithm ch --max-table-size 1000 --mmap /data/switzerland.osrm
     ports:
-      - "127.0.0.1:8002:8002"
+      - "127.0.0.1:5001:5000"
     volumes:
-      - /srv/valhalla:/custom_files
-    environment:
-      tile_urls: https://download.geofabrik.de/europe/switzerland-latest.osm.pbf
-      server_threads: "1"
-      build_elevation: "True"
-      build_admins: "True"
-      build_time_zones: "False"
-      build_transit: "False"
-      # force_rebuild: "True"      # first start and new map data only
-    logging:
+      - /srv/osrm/bike:/data:ro
+    mem_limit: 900m
+    logging: &osrm-logging
       driver: local
       options:
         max-size: "5m"
         max-file: "3"
+    restart: unless-stopped
+
+  osrm-car:
+    image: ghcr.io/project-osrm/osrm-backend:v6.0.0
+    command: osrm-routed --algorithm ch --max-table-size 1000 --mmap /data/switzerland.osrm
+    ports:
+      - "127.0.0.1:5002:5000"
+    volumes:
+      - /srv/osrm/car:/data:ro
+    mem_limit: 900m
+    logging: *osrm-logging
     restart: unless-stopped

@@ -290,27 +290,36 @@ Stops never change tour. Moving stops between tours is not implemented.
 
 ## Travel time estimate
 
-Two ways, chosen by whether a routing service is set (`--router-url` or
-`TOOL_ROUTER_URL`, a [Valhalla](https://github.com/valhalla/valhalla)
-server, see DEPLOY.md section 8):
+Two ways, chosen by whether the routing services are set (`--osrm-bike` /
+`--osrm-car` or `TOOL_OSRM_BIKE_URL` / `TOOL_OSRM_CAR_URL`, two
+[OSRM](https://github.com/Project-OSRM/osrm-backend) services, see
+DEPLOY.md section 8):
 
-**Street network (Valhalla, OpenStreetMap).** Each vehicle type has a
+**Street network (OSRM, OpenStreetMap).** Each vehicle type has a
 *type*: bike or car (column *Type* in the page, `"mode": "bicycle"|"auto"`
 in `--vehicles`; without it, names like *Auto*, *Lieferwagen*, *van* mean
 car, everything else bike).
 
-    bike  time = Valhalla's bicycle time (cycle routes, with elevation:
-                 slower uphill, faster downhill, steep climbs avoided
-                 where a flatter way is not much longer); the vehicle's
-                 speed is the speed on flat ground
-    car   time = road distance / the vehicle's average speed (Valhalla's
-                 car times assume free traffic; the average speed already
+    bike  time = OSRM time with the cargo bike profile
+                 (deploy/osrm/cargobike.lua: cycle routes, no steps, slope
+                 of every street from swisstopo's terrain model; slower
+                 uphill, a bit faster downhill, steep climbs avoided where a
+                 flatter way is not much longer), made for 15 km/h on flat
+                 ground and scaled to the vehicle's speed
+    car   time = road distance / the vehicle's average speed (OSRM's car
+                 times assume free traffic; the average speed already
                  includes lights and parking)
 
-All legs between the stops of a run are fetched in one go (a matrix, split
-into requests of at most 2500 pairs) and cached. A leg without a route,
-or a routing service that does not answer, falls back to crow-fly; the
+All legs between the stops of a run are fetched in one table request per
+vehicle type (well under a second for 150 stops) and cached. A leg without
+a route, or a service that does not answer, falls back to crow-fly; the
 result says how many (`travel` in the API answer, a warning in the page).
+
+The uphill model (rider without motor): steady power of 180 W against
+gravity and rolling resistance for 160 kg (rider, bike, load), never below
+pushing speed (4 km/h); downhill up to 22 km/h. These are assumptions;
+change them with the `CARGO_*` variables of `deploy/osrm/build.sh` and
+check them against real rides.
 
 **Crow-fly (no routing service).**
 
