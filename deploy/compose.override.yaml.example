@@ -17,6 +17,10 @@ services:
   # OSRM street networks, prepared on your computer (deploy/osrm/build.sh)
   # and copied to /srv/osrm. Reachable only from the tool; 127.0.0.1 ports
   # for checks from the server itself.
+  # Memory: the network files (2-3 GB) are read on demand (--mmap) and kept
+  # in memory as far as the limit allows. The limits together must leave
+  # enough for the rest of the server (2 GB server: 450m + 300m); more
+  # memory on the server = higher limits = faster answers.
   osrm-bike:
     image: ghcr.io/project-osrm/osrm-backend:v6.0.0
     command: osrm-routed /data/switzerland.osrm --algorithm ch --max-table-size 1000 --mmap
@@ -24,7 +28,7 @@ services:
       - "127.0.0.1:5001:5000"
     volumes:
       - /srv/osrm/bike:/data:ro
-    mem_limit: 900m
+    mem_limit: 450m
     logging: &osrm-logging
       driver: local
       options:
@@ -39,6 +43,6 @@ services:
       - "127.0.0.1:5002:5000"
     volumes:
       - /srv/osrm/car:/data:ro
-    mem_limit: 900m
+    mem_limit: 300m
     logging: *osrm-logging
     restart: unless-stopped

@@ -228,9 +228,11 @@ then the upload above, then add the `osrm-bike` / `osrm-car` services and the
 `TOOL_OSRM_*` lines to `compose.override.yaml` (see
 `deploy/compose.override.yaml.example`) and `sudo docker compose up -d`.
 
-OSRM reads the network files on demand (`--mmap`), so it needs little memory;
-each service is limited to 900 MB and restarts by itself if it ever needs
-more.
+OSRM reads the network files on demand (`--mmap`) and keeps as much of them
+in memory as its limit allows (`mem_limit` in the override: 450 MB bike,
+300 MB car on a 2 GB server). The limits together must leave enough memory
+for the rest of the server; otherwise Linux keeps reloading files from disk
+and the whole server hangs. More memory on the server allows higher limits.
 
 Check from the server:
 
