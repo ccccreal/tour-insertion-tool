@@ -168,7 +168,10 @@ curl -sI https://tour.example.ch | head -1           # HTTP/2 401: login require
 curl -s  https://tour.example.ch/api/health; echo    # "ok": open for uptime checks
 ```
 
-Not done yet: a rate limit for logins (Caddy needs a plugin for it).
+No rate limit for logins: Caddy needs a custom build with a plugin for
+it. Long generated passwords stored as bcrypt hashes make guessing
+hopeless; check the failed logins now and then (section 8) and add a rate
+limit only if someone really tries.
 
 ## 7. Terms of use, privacy notice, imprint
 
@@ -199,6 +202,7 @@ three pages. Any change to `terms.html` asks everyone again.
 | app log | `sudo docker compose logs --tail 50` |
 | web log | `sudo tail -n 20 /var/log/caddy/tour.log` |
 | reboot needed? | `cat /var/run/reboot-required` |
+| failed logins (someone guessing?) | `sudo grep -c '"status":401' /var/log/caddy/tour.log` |
 
 ## 9. What to keep outside the server
 
