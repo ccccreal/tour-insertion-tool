@@ -109,6 +109,10 @@ curl -s http://127.0.0.1:8000/api/health; echo          # "ok"
 
 Save the `TOOL_CACHE_SECRET` value in your password manager.
 
+Only the variables named in `compose.yaml` reach the container; a new line
+in `.env` alone does nothing. `.env.example` lists the ones used on a
+server (`TOOL_ACCESS_LOG=off`: Caddy's log is enough, see section 6).
+
 To look at it before there is a domain, tunnel from your computer and open
 `http://localhost:8080`:
 

@@ -17,6 +17,9 @@ services:
       # folder with terms.html, privacy.html, imprint.html (mount it below)
       TOOL_LEGAL_DIR: ${TOOL_LEGAL_DIR:-}
       TOOL_TRUST_REMOTE_USER: ${TOOL_TRUST_REMOTE_USER:-0}
+      # short: one line per request with shortened IP; off: no access log
+      # (behind Caddy, its log is enough)
+      TOOL_ACCESS_LOG: ${TOOL_ACCESS_LOG:-short}
     volumes:
       - tool-data:/data
       # - ./legal:/legal:ro        # with TOOL_LEGAL_DIR=/legal
