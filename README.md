@@ -93,9 +93,10 @@ docker compose up -d             # http://localhost:8000
 
 The same image runs on any server; step by step in [DEPLOY.md](DEPLOY.md). `compose.yaml` publishes the app on
 `127.0.0.1:8000` only, so it is reachable through a reverse proxy with HTTPS
-and logins (e.g. Caddy) and not directly from the internet. The container
+(e.g. Caddy) and not directly from the internet. The container
 runs as a normal user with a read-only file system and no extra rights;
-only `/data` (geocoding cache, record of accepted terms) is writable. Logs
+only `/data` (geocoding cache, record of accepted terms, logins, sessions)
+is writable. Logs
 are rotated by size.
 
 ### Security and privacy
@@ -109,6 +110,7 @@ and forgets it afterwards. What is left, and how it is limited:
 | uploads | at most 2 MB per file and 10 MB per request; kept in memory, never written to disk |
 | logs | one line per request: IP with the last part removed, method, path, status, time. No query strings, no file names, no content. |
 | the page | loads only its own code (Leaflet is in `web/vendor/`). Content-Security-Policy and further headers on every answer. Map tiles come from OpenStreetMap, which sees the IP and the map area. |
+| logins | with `TOOL_AUTH=session`: own login page, one login per person (`tour-users`), only bcrypt hashes stored; session cookie for 7 days (HttpOnly, Secure, SameSite=Strict), only its SHA-256 kept on the server; sign out ends it at once, a new password or a removed login ends all sessions of that person; 5 wrong logins in 15 minutes per name or network lock logins from there for 15 minutes; changes only from pages of the tool (Origin check). |
 | terms of use | optional: with `TOOL_LEGAL_DIR` the footer links terms, privacy notice and imprint, and every user accepts the terms once (recorded per user and terms version). |
 
 Environment variables:
@@ -123,12 +125,17 @@ Environment variables:
 | `TOOL_ACCESS_LOG` | `short` | `short` or `off` |
 | `TOOL_LEGAL_DIR` | unset | folder with `terms.html`, `privacy.html`, `imprint.html` |
 | `TOOL_CONSENT_LOG` | `terms_accepted.jsonl` | record of accepted terms (user, version, time) |
+| `TOOL_AUTH` | unset | `session`: the tool's own login page with logout |
+| `TOOL_USERS_FILE` | `users.txt` | logins (name + bcrypt hash), managed with `tour-users` |
+| `TOOL_SESSIONS_FILE` | `sessions.json` | sessions (hashed tokens, user, expiry) |
+| `TOOL_COOKIE_SECURE` | `1` | `0` only for a test on `http://localhost` |
+| `TOOL_TRUST_PROXY` | off | `1`: client address from `X-Forwarded-For` (behind the proxy; for the login throttle) |
 | `TOOL_TRUST_REMOTE_USER` | off | `1`: user name from the `X-Remote-User` header set by the proxy after its login |
-| `TOOL_PASSWORD` | unset | one shared password (for a quick test; per-person logins belong in the proxy) |
+| `TOOL_PASSWORD` | unset | one shared password (for a quick test; for people use `TOOL_AUTH=session`) |
 | `TOOL_API_DOCS` | off | `1`: API docs at `/api/docs` (they load scripts from a CDN) |
 
-The legal pages and `/api/health` are reachable without login, so the
-imprint is public and an uptime check works.
+The legal pages, the login page and `/api/health` are reachable without
+login, so the imprint is public and an uptime check works.
 
 ## Input
 

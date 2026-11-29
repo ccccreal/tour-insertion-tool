@@ -17,6 +17,12 @@ services:
       # folder with terms.html, privacy.html, imprint.html (mount it below)
       TOOL_LEGAL_DIR: ${TOOL_LEGAL_DIR:-}
       TOOL_TRUST_REMOTE_USER: ${TOOL_TRUST_REMOTE_USER:-0}
+      # own login page with logout ("session"; users: tour-users, DEPLOY.md
+      # section 6); empty = logins in the proxy or TOOL_PASSWORD
+      TOOL_AUTH: ${TOOL_AUTH:-}
+      # behind the proxy: client address from X-Forwarded-For (login throttle)
+      TOOL_TRUST_PROXY: ${TOOL_TRUST_PROXY:-0}
+      TOOL_COOKIE_SECURE: ${TOOL_COOKIE_SECURE:-1}
       # short: one line per request with shortened IP; off: no access log
       # (behind Caddy, its log is enough)
       TOOL_ACCESS_LOG: ${TOOL_ACCESS_LOG:-short}

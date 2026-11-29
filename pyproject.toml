@@ -8,11 +8,17 @@ requires-python = ">=3.10"
 dependencies = ["folium>=0.17", "openpyxl>=3.1", "reportlab>=4"]
 
 [project.optional-dependencies]
-server = ["fastapi>=0.110", "uvicorn[standard]>=0.29", "python-multipart>=0.0.9"]
+server = [
+    "fastapi>=0.110",
+    "uvicorn[standard]>=0.29",
+    "python-multipart>=0.0.9",
+    "bcrypt>=4.1",
+]
 
 [project.scripts]
 tour-insert = "tour_insertion.cli:main"
 tour-insert-server = "tour_insertion.server:main"
+tour-users = "tour_insertion.auth:main"
 
 [dependency-groups]
 dev = ["pytest>=8", "httpx>=0.27"]

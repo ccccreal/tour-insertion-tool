@@ -316,6 +316,17 @@ const TEXT = {
   legal_terms: { de: "Nutzungsbedingungen", fr: "Conditions d'utilisation", en: "Terms of use" },
   legal_privacy: { de: "Datenschutzerklärung", fr: "Protection des données", en: "Privacy notice" },
   legal_imprint: { de: "Impressum", fr: "Mentions légales", en: "Imprint" },
+  // login page and logout (only with TOOL_AUTH=session)
+  login_tool: { de: "Tourplanung", fr: "Planification des tournées", en: "Tour planning" },
+  login_title: { de: "Anmelden", fr: "Connexion", en: "Sign in" },
+  login_user: { de: "Benutzername", fr: "Nom d'utilisateur", en: "User name" },
+  login_password: { de: "Passwort", fr: "Mot de passe", en: "Password" },
+  login_button: { de: "Anmelden", fr: "Se connecter", en: "Sign in" },
+  login_wrong: { de: "Benutzername oder Passwort stimmt nicht.", fr: "Nom d'utilisateur ou mot de passe incorrect.", en: "Wrong user name or password." },
+  login_too_many: { de: "Zu viele Versuche. Bitte in 15 Minuten nochmals.", fr: "Trop de tentatives. Réessayez dans 15 minutes.", en: "Too many attempts. Please try again in 15 minutes." },
+  login_error: { de: "Anmelden geht gerade nicht. Bitte später nochmals.", fr: "Connexion impossible pour le moment. Réessayez plus tard.", en: "Signing in does not work right now. Please try again later." },
+  logged_in_as: { de: "Angemeldet als {user}", fr: "Connecté : {user}", en: "Signed in as {user}" },
+  logout: { de: "Abmelden", fr: "Se déconnecter", en: "Sign out" },
 };
 
 let LANG = "de";

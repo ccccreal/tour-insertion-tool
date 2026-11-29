@@ -9,6 +9,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     TOOL_ROOT=/app \
     TOOL_GEOCODE_CACHE=/data/geocode_cache.json \
     TOOL_CONSENT_LOG=/data/terms_accepted.jsonl \
+    TOOL_USERS_FILE=/data/users.txt \
+    TOOL_SESSIONS_FILE=/data/sessions.json \
     HOST=0.0.0.0 \
     PORT=8000
 

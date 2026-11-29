@@ -1,32 +1,32 @@
-# Caddy in front of the tool: HTTPS, one login per person, short logs.
-# Copy to /etc/caddy/Caddyfile on the server and replace:
-#   tour.example.ch   your domain
-#   name / hash       one line per person: name + output of `caddy hash-password`
-# Never commit the real file (it holds the password hashes).
+# Caddy in front of the tool: HTTPS and short logs. The logins are in the
+# tool itself (TOOL_AUTH=session: own login page, logout; DEPLOY.md
+# section 6). Copy to /etc/caddy/Caddyfile on the server and replace
+# tour.example.ch with your domain.
 
 tour.example.ch {
 	encode zstd gzip
 
-	# Legal pages and health check: no login (imprint must be public,
-	# uptime checks need /api/health)
-	@open path /legal/* /api/legal /api/health
-	handle @open {
-		reverse_proxy 127.0.0.1:8000 {
-			header_up -X-Remote-User
-		}
+	reverse_proxy 127.0.0.1:8000 {
+		# only the tool's own login counts: never pass a user name on
+		header_up -X-Remote-User
 	}
 
-	# Everything else: login required
-	handle {
-		basic_auth {
-			name $2a$14$REPLACE_WITH_HASH_FROM_caddy_hash-password
-		}
-		reverse_proxy 127.0.0.1:8000 {
-			# the app records accepted terms per user (TOOL_TRUST_REMOTE_USER=1);
-			# Caddy always overwrites this header, so it cannot be forged
-			header_up X-Remote-User {http.auth.user.id}
-		}
-	}
+	# Old way (logins in Caddy, browser dialog, no logout): instead of the
+	# reverse_proxy above, with TOOL_AUTH empty and TOOL_TRUST_REMOTE_USER=1
+	#	@open path /legal/* /api/legal /api/health
+	#	handle @open {
+	#		reverse_proxy 127.0.0.1:8000 {
+	#			header_up -X-Remote-User
+	#		}
+	#	}
+	#	handle {
+	#		basic_auth {
+	#			name $2a$14$HASH_FROM_caddy_hash-password
+	#		}
+	#		reverse_proxy 127.0.0.1:8000 {
+	#			header_up X-Remote-User {http.auth.user.id}
+	#		}
+	#	}
 
 	header {
 		Strict-Transport-Security "max-age=31536000"

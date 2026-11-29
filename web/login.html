@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Anmelden</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="login-page">
+  <main class="login-box">
+    <div class="login-head">
+      <img src="favicon.svg" alt="" width="44" height="44">
+      <div>
+        <h1 data-i18n="login_tool"></h1>
+        <p class="muted" data-i18n="login_title"></p>
+      </div>
+    </div>
+    <form id="login-form" novalidate>
+      <label><span data-i18n="login_user"></span>
+        <input id="login-user" type="text" autocomplete="username" autocapitalize="none"
+               spellcheck="false" maxlength="64" required autofocus></label>
+      <label><span data-i18n="login_password"></span>
+        <input id="login-password" type="password" autocomplete="current-password"
+               maxlength="200" required></label>
+      <p id="login-error" class="login-error" role="alert" hidden></p>
+      <button class="primary login-button" type="submit" id="login-button"
+              data-i18n="login_button"></button>
+    </form>
+    <div class="login-foot">
+      <select id="language" aria-label="Sprache · Langue · Language">
+        <option value="de">Deutsch</option>
+        <option value="fr">Français</option>
+        <option value="en">English</option>
+      </select>
+      <nav id="legal-links" class="small" hidden></nav>
+    </div>
+  </main>
+  <script src="i18n.js"></script>
+  <script src="login.js"></script>
+</body>
+</html>

@@ -66,6 +66,24 @@ function table(headers, rows) {
 // Start, settings, data
 // --------------------------------------------------------------------------
 
+// With the tool's own login (TOOL_AUTH=session): who is signed in, sign
+// out, and back to the login page when the session has ended.
+const nativeFetch = window.fetch.bind(window);
+window.fetch = async (...args) => {
+  const response = await nativeFetch(...args);
+  if (response.status === 401 && state.me && state.me.logout) location.replace("login");
+  return response;
+};
+function renderUser() {
+  const me = state.me || {};
+  $("user-box").hidden = !(me.logout && me.user);
+  if (me.user) $("user-name").textContent = t("logged_in_as", { user: me.user });
+}
+async function logout() {
+  try { await nativeFetch("api/logout", { method: "POST" }); } catch (e) { /* go anyway */ }
+  location.replace("login");
+}
+
 async function init() {
   LANG = load("lang") || (navigator.language || "de").slice(0, 2);
   if (!["de", "fr", "en"].includes(LANG)) LANG = "de";
@@ -75,6 +93,7 @@ async function init() {
   $("language").addEventListener("change", () => {
     LANG = $("language").value; store("lang", LANG);
     applyTexts(); modeTexts(); fillSources(); renderMapping(); setHelp($("optimize-help"), t("optimize_help"));
+    renderUser();
     if (state.plan) render();
   });
   setHelp($("optimize-help"), t("optimize_help"));
@@ -90,7 +109,10 @@ async function init() {
   $("orders-file").addEventListener("change", () => chooseFile($("orders-file").files[0] || null));
   document.addEventListener("keydown", e => { if (e.key === "Escape" && state.placing) stopPlacing(); });
 
+  $("logout").addEventListener("click", logout);
   try {
+    state.me = await (await fetch("api/me")).json();
+    renderUser();
     await termsFirst();
     state.profiles = await (await fetch("api/profiles")).json();
     state.examples = await (await fetch("api/examples")).json();

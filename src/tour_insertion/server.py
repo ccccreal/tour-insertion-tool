@@ -56,16 +56,19 @@ import json
 import os
 import re
 import secrets
+import urllib.parse
 from collections.abc import Callable
 from dataclasses import asdict, fields, replace
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
+from fastapi.responses import (FileResponse, JSONResponse, PlainTextResponse, RedirectResponse,
+                               Response)
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from starlette.formparsers import MultiPartParser
 
+from tour_insertion.auth import COOKIE, SESSION_DAYS, Sessions, Throttle, Users
 from tour_insertion.csv_io import (format_time, geocoding_to_csv, parse_kind, read_rows_text,
                                    unplaced_from_row,
                                    schedules_to_csv, skipped_to_csv,
@@ -85,7 +88,7 @@ from tour_insertion.stop_import import order_rows as import_rows
 from tour_insertion.planner import Unplaced, insert_orders
 from tour_insertion.schedule import forward_pass
 from tour_insertion.security import (SECURITY_HEADERS, BodyLimit, Legal, env_flag,
-                                     log_request, now, user_of)
+                                     log_request, now, short_ip, user_of)
 from tour_insertion.traveltime import CrowFlyModel
 
 ROOT = Path(os.environ.get("TOOL_ROOT", Path(__file__).resolve().parents[2]))
@@ -354,6 +357,20 @@ def create_app(geocoder_factory: Callable[[Settings], Geocoder] | None = None,
     legal = Legal(os.environ.get("TOOL_LEGAL_DIR") or None,
                   os.environ.get("TOOL_CONSENT_LOG", "terms_accepted.jsonl"))
     docs = env_flag("TOOL_API_DOCS")
+    # Own login page with session cookie (auth.py); replaces the proxy's
+    # Basic auth. Users file and sessions live in the data folder.
+    auth = os.environ.get("TOOL_AUTH", "").strip().lower()
+    if auth not in ("", "session"):
+        raise ValueError(f"TOOL_AUTH must be empty or 'session', not {auth!r}")
+    sessions = throttle = None
+    if auth == "session":
+        sessions = Sessions(os.environ.get("TOOL_SESSIONS_FILE", "sessions.json"),
+                            Users(os.environ.get("TOOL_USERS_FILE", "users.txt")))
+        throttle = Throttle()
+    # cookie only over HTTPS (TOOL_COOKIE_SECURE=0 for a test on http://localhost)
+    cookie_secure = os.environ.get("TOOL_COOKIE_SECURE", "1").strip() != "0"
+    # behind the proxy: the client's address is in X-Forwarded-For
+    trust_proxy = env_flag("TOOL_TRUST_PROXY")
     app = FastAPI(title="Tour insertion tool", docs_url="/api/docs" if docs else None,
                   openapi_url="/api/openapi.json" if docs else None, redoc_url=None)
     app.add_middleware(BodyLimit,
@@ -362,7 +379,24 @@ def create_app(geocoder_factory: Callable[[Settings], Geocoder] | None = None,
 
     # Free without login and without accepted terms: the legal pages
     # themselves and what the page needs to show them.
-    open_paths = ("/legal/", "/api/legal", "/api/health")
+    open_paths = ("/legal/", "/api/legal", "/api/health", "/api/me", "/api/logout")
+    # the login page and what it needs
+    login_paths = ("/login", "/login.js", "/api/login", "/style.css", "/i18n.js",
+                   "/favicon.svg")
+
+    def who(request: Request) -> str | None:
+        """The logged-in user: from the session, else from the proxy/Basic auth."""
+        user = getattr(request.state, "user", None)
+        if user or sessions is not None:
+            return user
+        return user_of(request.headers, trust_remote_user)
+
+    def client_ip(request: Request) -> str | None:
+        if trust_proxy:
+            forwarded = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+            if forwarded:
+                return forwarded
+        return request.client.host if request.client else None
 
     @app.middleware("http")
     async def always_revalidate(request: Request, call_next):
@@ -379,10 +413,31 @@ def create_app(geocoder_factory: Callable[[Settings], Geocoder] | None = None,
         current terms are accepted."""
         path = request.url.path
         if (legal.enabled and path.startswith("/api/") and not path.startswith(open_paths)):
-            user = user_of(request.headers, trust_remote_user)
+            user = who(request)
             if user is not None and not legal.accepted(user):
                 return JSONResponse(status_code=403, content={"detail": "terms_not_accepted"})
         return await call_next(request)
+
+    if sessions is not None:
+        @app.middleware("http")
+        async def session_login(request: Request, call_next):
+            """Without a valid session: the API answers 401, pages go to /login.
+            Changes only from pages of this site (Origin), against forged
+            requests from other sites (the cookie is SameSite=Strict as well)."""
+            if request.method not in ("GET", "HEAD", "OPTIONS"):
+                origin = request.headers.get("origin")
+                if origin and urllib.parse.urlsplit(origin).netloc != request.headers.get("host"):
+                    return JSONResponse(status_code=403, content={"detail": "bad_origin"})
+            user = sessions.user(request.cookies.get(COOKIE))
+            if user:
+                request.state.user = user
+                return await call_next(request)
+            path = request.url.path
+            if path.startswith(open_paths) or path in login_paths:
+                return await call_next(request)
+            if path.startswith("/api/"):
+                return JSONResponse(status_code=401, content={"detail": "login_required"})
+            return RedirectResponse("/login", status_code=303)
 
     if password:
         @app.middleware("http")
@@ -460,16 +515,55 @@ def create_app(geocoder_factory: Callable[[Settings], Geocoder] | None = None,
             status.append(state)
         return {"lines": out, "status": status}
 
+    @app.get("/login")
+    def login_page():
+        if sessions is None or not (WEB / "login.html").exists():
+            raise HTTPException(404)
+        return FileResponse(WEB / "login.html")
+
+    @app.post("/api/login")
+    def login(request: Request, body: dict):
+        """{user, password} -> session cookie. 401 wrong, 429 too many tries."""
+        if sessions is None:
+            raise HTTPException(404)
+        name = str(body.get("user") or "").strip()
+        given = str(body.get("password") or "")
+        keys = [f"user:{name.lower()}", f"net:{short_ip(client_ip(request))}"]
+        if throttle.locked(keys):
+            return JSONResponse(status_code=429, content={"detail": "too_many"})
+        if not name or not given or not sessions.users.check(name, given):
+            throttle.fail(keys)
+            return JSONResponse(status_code=401, content={"detail": "wrong_login"})
+        throttle.reset(keys)
+        response = JSONResponse({"user": name})
+        response.set_cookie(COOKIE, sessions.create(name), max_age=int(SESSION_DAYS * 86400),
+                            httponly=True, secure=cookie_secure, samesite="strict", path="/")
+        return response
+
+    @app.post("/api/logout")
+    def logout(request: Request):
+        if sessions is not None:
+            sessions.delete(request.cookies.get(COOKIE))
+        response = JSONResponse({"ok": True})
+        response.delete_cookie(COOKIE, path="/", secure=cookie_secure, httponly=True,
+                               samesite="strict")
+        return response
+
+    @app.get("/api/me")
+    def me(request: Request):
+        """Who is logged in, and whether the page offers a logout."""
+        return {"user": who(request), "logout": sessions is not None}
+
     @app.get("/api/legal")
     def legal_state(request: Request):
-        user = user_of(request.headers, trust_remote_user)
+        user = who(request)
         return {"enabled": legal.enabled, "version": legal.version(),
                 "pages": legal.pages(), "user": user,
                 "accepted": legal.accepted(user) if user is not None else None}
 
     @app.post("/api/legal/accept")
     def legal_accept(request: Request, body: dict):
-        user = user_of(request.headers, trust_remote_user)
+        user = who(request)
         if not legal.accept(user, str(body.get("version") or "")):
             raise HTTPException(409, "terms changed, reload the page")
         return {"accepted": True}

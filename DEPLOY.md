@@ -5,7 +5,7 @@ Written along the first setup (Infomaniak VPS Lite, Ubuntu 26.04 LTS,
 November 2026); any Linux server with Docker works the same way.
 
 ```
-browser ──HTTPS──> Caddy (:443, logins, certificate) ──> 127.0.0.1:8000 ──> tool (Docker)
+browser ──HTTPS──> Caddy (:443, certificate) ──> 127.0.0.1:8000 ──> tool (Docker, logins)
 ```
 
 Only Caddy is reachable from the internet. The tool listens on 127.0.0.1
@@ -133,15 +133,8 @@ sudo chmod o+r /etc/apt/sources.list.d/caddy-stable.list
 sudo apt update && sudo apt install caddy
 ```
 
-One login per person: put the password in your password manager first,
-then
-
-```bash
-caddy hash-password          # type the password twice -> $2a$14$...
-```
-
 Configuration: copy [`deploy/Caddyfile.example`](deploy/Caddyfile.example)
-to `/etc/caddy/Caddyfile`, set the domain and the `name hash` lines, then
+to `/etc/caddy/Caddyfile`, set the domain, then
 
 ```bash
 sudo -u caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
@@ -161,17 +154,54 @@ sudo chown -R caddy:caddy /var/log/caddy && sudo systemctl restart caddy
 Caddy gets and renews the certificate by itself once DNS points to the
 server (`journalctl -u caddy | grep -i certificate`).
 
+### Logins
+
+The tool has its own login page (`TOOL_AUTH=session` in `.env`, with
+`TOOL_TRUST_PROXY=1`): one login per person, a session cookie valid for
+7 days (HttpOnly, Secure, SameSite=Strict), **Sign out** at the top of the
+page. The server keeps only bcrypt hashes of the passwords
+(`/data/users.txt` in the container) and SHA-256 fingerprints of the
+sessions. After 5 wrong logins within 15 minutes for one user name or one
+network, logins from there are refused for 15 minutes.
+
+Put the password in your password manager first (at least 10 characters,
+better a generated one), then on the server:
+
+```bash
+cd /srv/tour-tool
+sudo docker compose exec tool tour-users add anna       # asks for the password twice
+sudo docker compose exec tool tour-users list
+sudo docker compose exec tool tour-users passwd anna    # new password, ends her sessions
+sudo docker compose exec tool tour-users remove anna    # ends her sessions at once
+```
+
+Changes count at once, no restart needed.
+
+Moving from logins in Caddy (`basic_auth`) to the tool's login, keeping
+all passwords:
+
+```bash
+cd /srv/tour-tool
+sudo awk '/basic_auth/{f=1;next} f&&/}/{f=0} f{print $1, $2}' /etc/caddy/Caddyfile \
+  | sudo docker compose exec -T tool tour-users import
+sudo docker compose exec tool tour-users list
+# .env: TOOL_AUTH=session, TOOL_TRUST_PROXY=1, TOOL_TRUST_REMOTE_USER=0
+sudo docker compose up -d tool
+# Caddyfile from deploy/Caddyfile.example (keep the old one as a copy)
+sudo cp /etc/caddy/Caddyfile ~/Caddyfile.basic_auth
+sudo -u caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile && sudo systemctl reload caddy
+```
+
+Back to the old way: copy `~/Caddyfile.basic_auth` back, `TOOL_AUTH=` and
+`TOOL_TRUST_REMOTE_USER=1` in `.env`, `sudo docker compose up -d tool`,
+reload Caddy.
+
 Check from your computer:
 
 ```bash
-curl -sI https://tour.example.ch | head -1           # HTTP/2 401: login required
+curl -sI https://tour.example.ch | head -3           # 303, location: /login
 curl -s  https://tour.example.ch/api/health; echo    # "ok": open for uptime checks
 ```
-
-No rate limit for logins: Caddy needs a custom build with a plugin for
-it. Long generated passwords stored as bcrypt hashes make guessing
-hopeless; check the failed logins now and then (section 9) and add a rate
-limit only if someone really tries.
 
 ## 7. Terms of use, privacy notice, imprint
 
@@ -255,13 +285,14 @@ curl -s "http://127.0.0.1:5001/route/v1/driving/8.4919,47.3497;8.5403,47.3779?ov
 | task | command (on the server, in /srv/tour-tool) |
 |---|---|
 | update to the latest code | `./deploy/update.sh` |
-| add a login | `caddy hash-password`, add a line to `/etc/caddy/Caddyfile`, validate (section 6), `sudo systemctl reload caddy` |
-| remove a login | delete its line, `sudo systemctl reload caddy` |
+| add a login | `sudo docker compose exec tool tour-users add NAME` (section 6) |
+| change a password | `sudo docker compose exec tool tour-users passwd NAME` |
+| remove a login | `sudo docker compose exec tool tour-users remove NAME` |
 | is it running? | `sudo docker compose ps`, `sudo systemctl status caddy` |
 | app log | `sudo docker compose logs --tail 50` |
 | web log | `sudo tail -n 20 /var/log/caddy/tour.log` |
 | reboot needed? | `cat /var/run/reboot-required` |
-| failed logins (someone guessing?) | `sudo grep -c '"status":401' /var/log/caddy/tour.log` |
+| failed logins (someone guessing?) | `sudo grep '/api/login' /var/log/caddy/tour.log \| grep -cE '"status":(401\|429)'` |
 | is routing up? | `sudo docker compose ps` (osrm-bike, osrm-car "Up"); the page warns when it falls back to crow-fly |
 
 ## 10. What to keep outside the server
