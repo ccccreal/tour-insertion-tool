@@ -310,6 +310,10 @@ car, everything else bike).
                  times assume free traffic; the average speed already
                  includes lights and parking)
 
+The networks can cover only a region (DEPLOY.md section 8); a stop more
+than 300 m from the network counts as not routable (crow-fly), so that it
+does not get a way to the nearest street at the edge of the map.
+
 All legs between the stops of a run are fetched in one table request per
 vehicle type (well under a second for 150 stops) and cached. A leg without
 a route, or a service that does not answer, falls back to crow-fly; the

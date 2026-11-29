@@ -216,9 +216,16 @@ it 8 GB under Settings > Resources). Once, and again for new map data
 
 ```bash
 cd ~/Documents/tour_insertion_tool
-./deploy/osrm/build.sh                     # 30-60 min, result in ~/tour-tool-osrm
+REGION=zuerich ./deploy/osrm/build.sh      # result in ~/tour-tool-osrm
 ./deploy/osrm/build.sh --upload tour-tool  # copy to /srv/osrm and restart OSRM
 ```
+
+**Region:** on a 2 GB server, build only the region you deliver in
+(`REGION=zuerich`: canton of Zurich with margin, or any box
+`lon0,lat0,lon1,lat1`). All of Switzerland (no `REGION`) makes networks of
+3.5 GB; on a 2 GB server OSRM then reads from disk without pause (tens of
+GB in minutes) and the whole server becomes unusable. Stops more than
+300 m from the network (outside the region) are crow-fly, with a warning.
 
 The upload keeps the previous networks in `/srv/osrm/prev`; delete them once
 the new ones work (`rm -rf /srv/osrm/prev`).

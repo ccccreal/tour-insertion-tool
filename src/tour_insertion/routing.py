@@ -48,6 +48,11 @@ MODES = (BICYCLE, AUTO)
 #: speed on flat ground the cargo bike profile is made for (km/h)
 BIKE_FLAT_KMH = 15.0
 
+#: a stop further than this from the street network is not routed (e.g.
+#: outside the region the network was built for): crow-fly instead of a
+#: way to the nearest street at the edge of the map
+MAX_SNAP_M = 300.0
+
 #: name parts that mean a car (anything else counts as a bicycle: the tool
 #: is made for cargo-bike couriers)
 _CAR_WORDS = ("auto", "car", "pkw", "lieferwagen", "transporter", "van", "voiture",
@@ -84,6 +89,13 @@ def http_get_json(url: str, timeout: float = 30.0) -> dict:
         raise RoutingError(f"HTTP {error.code}: {detail}") from error
     except (OSError, ValueError) as error:
         raise RoutingError(str(error)) from error
+
+
+def _far(waypoints, n: int) -> list[bool]:
+    """Per point: snapped further than MAX_SNAP_M to the network?"""
+    if not isinstance(waypoints, list) or len(waypoints) != n:
+        return [False] * n
+    return [float((w or {}).get("distance") or 0) > MAX_SNAP_M for w in waypoints]
 
 
 def _key(p: Point) -> Point:
@@ -146,8 +158,12 @@ class OsrmRouter:
         if (not isinstance(durations, list) or not isinstance(distances, list)
                 or len(durations) != len(sources) or len(distances) != len(sources)):
             raise RoutingError(f"unexpected answer: {str(data)[:200]}")
-        return [[None if d is None or t is None else (float(d), float(t))
-                 for d, t in zip(drow, trow)] for drow, trow in zip(distances, durations)]
+        far_src = _far(data.get("sources"), len(sources))
+        far_dst = _far(data.get("destinations"), len(targets))
+        return [[None if d is None or t is None or far_src[i] or far_dst[j]
+                 else (float(d), float(t))
+                 for j, (d, t) in enumerate(zip(drow, trow))]
+                for i, (drow, trow) in enumerate(zip(distances, durations))]
 
     def prefetch(self, points: Iterable[Point], mode: str, deadline: float | None = None
                  ) -> None:
@@ -239,6 +255,8 @@ class OsrmRouter:
                 self._down_until[mode] = time.monotonic() + self.cooldown_s
                 return "unavailable", None
         line = None
+        if any(_far(data.get("waypoints"), len(stops))):
+            data = {"code": "TooFar"}
         if data.get("code") == "Ok" and data.get("routes"):
             coords = data["routes"][0].get("geometry", {}).get("coordinates") or []
             line = [(round(c[1], 5), round(c[0], 5)) for c in coords] or None

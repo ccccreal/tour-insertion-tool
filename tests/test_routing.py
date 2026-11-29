@@ -42,7 +42,9 @@ class FakeOsrm:
             line = [coords[0]]
             for a, b in zip(coords, coords[1:]):
                 line += [((a[0] + b[0]) / 2, (a[1] + b[1]) / 2 + 0.001), b]
-            return {"code": "Ok", "routes": [{"geometry": {
+            return {"code": "Ok", "waypoints": [{"distance": 5000.0 if p[0] < 47 else 3.0}
+                                                for p in coords],
+                    "routes": [{"geometry": {
                 "type": "LineString", "coordinates": [[p[1], p[0]] for p in line]}}]}
         assert parsed.path.startswith("/table/v1/driving/")
         assert query["annotations"] == ["duration,distance"]
@@ -64,7 +66,9 @@ class FakeOsrm:
                 drow.append(d)
                 trow.append(d / speed * (1.5 if mode == BICYCLE and b[0] > a[0] else 1.0))
             dist.append(drow); dur.append(trow)
-        return {"code": "Ok", "distances": dist, "durations": dur}
+        snap = lambda ps: [{"distance": 5000.0 if p[0] < 47 else 3.0} for p in ps]
+        return {"code": "Ok", "distances": dist, "durations": dur,
+                "sources": snap(src), "destinations": snap(dst)}
 
 
 A, B, C = (47.50, 8.72), (47.51, 8.72), (47.50, 8.74)
@@ -255,3 +259,16 @@ def test_route_lines_endpoint():
     plain = TestClient(create_app(router=None))
     assert plain.post("/api/route-lines", json={"lines": [
         {"mode": "bicycle", "points": [list(A), list(B)]}]}).json() == {"lines": [None], "status": ["no_route"]}
+
+
+def test_stops_outside_the_network_are_crow_fly():
+    outside = (46.5, 8.72)                                       # far from the map
+    stats = RouteStats()
+    router = OsrmRouter(URLS, fetch=FakeOsrm())
+    car = model(router, AUTO, 20, stats)
+    router.prefetch([A, B, outside], AUTO)
+    assert car.distance_m(A, outside) == pytest.approx(1.3 * haversine_m(A, outside))
+    assert car.distance_m(A, B) == pytest.approx(1.25 * haversine_m(A, B))
+    assert (stats.routed, stats.fallback) == (1, 1)
+    assert router.route_line_status([A, outside], BICYCLE) == ("no_route", None)
+    assert router.route_line_status([A, B], BICYCLE)[0] == "ok"

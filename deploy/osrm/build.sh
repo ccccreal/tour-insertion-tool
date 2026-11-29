@@ -3,8 +3,14 @@
 # hills, and car, for Switzerland. Runs on your own computer with Docker,
 # not on the server (the server has too little memory for this step).
 #
-#   ./deploy/osrm/build.sh                 # download + prepare (30-60 min)
+#   REGION=zuerich ./deploy/osrm/build.sh       # download + prepare
 #   ./deploy/osrm/build.sh --upload tour-tool   # then copy to the server
+#
+# REGION: only this part of Switzerland (smaller networks that fit into
+# the memory of a small server; stops outside it are crow-fly):
+#   zuerich   canton of Zurich with some margin (Zurich, Winterthur, ...)
+#   lon0,lat0,lon1,lat1   any box
+#   (empty)   all of Switzerland: needs a server with about 8 GB memory
 #
 # Needs Docker with about 8 GB memory (Docker Desktop: Settings > Resources)
 # and about 10 GB free disk. Output: $OSRM_OUT (default ~/tour-tool-osrm).
@@ -23,6 +29,10 @@ DEM_URL="${DEM_URL:-https://data.geo.admin.ch/ch.swisstopo.swissaltiregio/swissa
 BBOX="${BBOX:-5.90 45.78 10.53 47.84}"      # lon_min lat_min lon_max lat_max
 RES="${RES:-0.0003}"                        # degrees, ~25 m
 OSRM_IMAGE="${OSRM_IMAGE:-ghcr.io/project-osrm/osrm-backend:v6.0.0}"
+REGION="${REGION:-}"
+case "$REGION" in
+  zuerich|zurich) REGION="8.30,47.13,9.05,47.72" ;;
+esac
 GDAL_IMAGE="${GDAL_IMAGE:-ghcr.io/osgeo/gdal:ubuntu-small-3.10.0}"
 UPLOAD=""
 if [[ "${1:-}" == "--upload" ]]; then
@@ -71,8 +81,21 @@ if [[ -z "$UPLOAD" || ! -f bike/switzerland.osrm.hsgr ]]; then
     echo "elevation grid: $(cat elevation.meta)"
   fi
 
+  NET_PBF=switzerland.osm.pbf
+  if [[ -n "$REGION" ]]; then
+    say "region $REGION"
+    docker run --rm -v "$OUT:/data" debian:bookworm-slim sh -c "
+      apt-get update -qq && apt-get install -y -qq osmium-tool >/dev/null &&
+      osmium extract --overwrite --strategy smart -b $REGION /data/switzerland.osm.pbf -o /data/region.osm.pbf"
+    NET_PBF=region.osm.pbf
+    ls -lh region.osm.pbf
+  fi
+  rm -f bike/switzerland.* car/switzerland.*        # old networks
+
+  # (file names stay switzerland.osrm*, also for a region: the server
+  # configuration does not change)
   say "3/4 cargo bike network (with hills)"
-  ln -f switzerland.osm.pbf bike/switzerland.osm.pbf
+  ln -f "$NET_PBF" bike/switzerland.osm.pbf
   docker run --rm -v "$OUT:/data" -v "$HERE/cargobike.lua:/opt/cargobike.lua:ro" \
     -e OSRM_ELEVATION=/data/elevation -e CARGO_MASS_KG -e CARGO_POWER_W -e CARGO_ROLL_N \
     -e CARGO_MAX_DOWN_KMH -e CARGO_STEEP -e CARGO_STEEP_FACTOR -e CARGO_WIDTH_M \
@@ -82,7 +105,7 @@ if [[ -z "$UPLOAD" || ! -f bike/switzerland.osrm.hsgr ]]; then
   rm -f bike/switzerland.osm.pbf
 
   say "4/4 car network"
-  ln -f switzerland.osm.pbf car/switzerland.osm.pbf
+  ln -f "$NET_PBF" car/switzerland.osm.pbf
   docker run --rm -v "$OUT:/data" "$OSRM_IMAGE" sh -c "
       osrm-extract -p /opt/car.lua /data/car/switzerland.osm.pbf &&
       osrm-contract /data/car/switzerland.osrm"
