@@ -715,7 +715,7 @@ function renderMap() {
   state.tours.forEach((tour, ti) => {
     if (state.hidden.has(tour.tour_id)) return;
     const fill = colour(ti);
-    L.polyline(tour.stops.map(s => [s.lat, s.lon]),
+    L.polyline(routeLine(tour),
                { color: fill, weight: dim(tour.tour_id) ? 3 : (state.selected ? 6 : 4),
                  opacity: dim(tour.tour_id) ? 0.2 : 0.85 })
       .bindTooltip(tour.tour_id).addTo(layer);
@@ -789,6 +789,47 @@ function renderMap() {
   }
   renderPool();
   renderLegend();
+  fetchRouteLines();
+}
+
+// Tours along the streets (from the routing service). Drawn as straight
+// lines first; the ways are fetched afterwards and the map is drawn again.
+const routeLines = new Map();   // tour key -> [[lat, lon], ...] or null (straight)
+let routeLinesBusy = false;
+
+function tourMode(tour) {
+  const spec = ((state.settings && state.settings.vehicles) || {})[tour.vehicle] || {};
+  return spec.mode || (tour.vehicle ? guessMode(tour.vehicle) : "bicycle");
+}
+function lineKey(tour) {
+  return tourMode(tour) + "|" + tour.stops.map(s => `${(+s.lat).toFixed(5)},${(+s.lon).toFixed(5)}`).join(";");
+}
+function routeLine(tour) {
+  return routeLines.get(lineKey(tour)) || tour.stops.map(s => [s.lat, s.lon]);
+}
+async function fetchRouteLines() {
+  if (routeLinesBusy || !(state.travel && state.travel.configured)) return;
+  const missing = state.tours.filter(tr => tr.stops.length > 1 && !routeLines.has(lineKey(tr)));
+  if (!missing.length) return;
+  const keys = missing.map(lineKey);
+  routeLinesBusy = true;
+  try {
+    const response = await fetch("api/route-lines", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ lines: missing.map(tr => ({
+        mode: tourMode(tr), points: tr.stops.map(s => [s.lat, s.lon]) })) })
+    });
+    if (!response.ok) throw new Error(response.status);
+    const data = await response.json();
+    keys.forEach((k, i) => routeLines.set(k, (data.lines || [])[i] || null));
+  } catch (e) {
+    keys.forEach(k => routeLines.set(k, null));     // keep the straight lines
+  } finally {
+    routeLinesBusy = false;
+  }
+  if (routeLines.size > 500)
+    [...routeLines.keys()].slice(0, routeLines.size - 500).forEach(k => routeLines.delete(k));
+  renderMap();
 }
 
 // Before planning: the stops not yet in a tour by hand, as grey dots.

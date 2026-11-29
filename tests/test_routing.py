@@ -29,10 +29,22 @@ class FakeOsrm:
         parsed = urllib.parse.urlsplit(url)
         base = f"{parsed.scheme}://{parsed.netloc}"
         mode = {v: k for k, v in URLS.items()}[base]
-        assert parsed.path.startswith("/table/v1/driving/")
         coords = [tuple(map(float, c.split(",")))[::-1]
                   for c in parsed.path.rsplit("/", 1)[1].split(";")]
         query = urllib.parse.parse_qs(parsed.query)
+        if parsed.path.startswith("/route/v1/driving/"):
+            self.calls.append({"mode": mode, "route": len(coords)})
+            if self.fail:
+                raise RoutingError("connection refused")
+            if any((a, b) in self.no_route for a, b in zip(coords, coords[1:])):
+                raise RoutingError('HTTP 400: {"code":"NoRoute"}')
+            # a "street" line: each leg with a midpoint
+            line = [coords[0]]
+            for a, b in zip(coords, coords[1:]):
+                line += [((a[0] + b[0]) / 2, (a[1] + b[1]) / 2 + 0.001), b]
+            return {"code": "Ok", "routes": [{"geometry": {
+                "type": "LineString", "coordinates": [[p[1], p[0]] for p in line]}}]}
+        assert parsed.path.startswith("/table/v1/driving/")
         assert query["annotations"] == ["duration,distance"]
         src = [coords[int(i)] for i in query["sources"][0].split(";")]
         dst = [coords[int(i)] for i in query["destinations"][0].split(";")]
@@ -206,3 +218,36 @@ def test_server_plans_on_the_street_network():
     bad = dict(settings, vehicles={"X": {"mode": "boat"}})
     r = client.post("/api/schedule", json={"settings": bad, "tours": []})
     assert r.status_code == 400
+
+
+def test_route_lines_along_the_streets():
+    fake = FakeOsrm(no_route={(A, C)})
+    router = OsrmRouter(URLS, fetch=fake)
+    line = router.route_line([A, B, B, C], BICYCLE)          # repeated stop dropped
+    assert line[0] == A and line[-1] == C and len(line) == 5
+    assert router.route_line([A, B, B, C], BICYCLE) == line    # cached
+    assert sum("route" in c for c in fake.calls) == 1
+    assert router.route_line([A, C], AUTO) is None              # no route: straight
+    assert router.available                                     # but the service is fine
+    assert router.route_line([A], BICYCLE) is None
+    down = OsrmRouter(URLS, fetch=FakeOsrm(fail=True))
+    assert down.route_line([A, B], BICYCLE) is None and not down.available
+
+
+def test_route_lines_endpoint():
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from tour_insertion.server import create_app
+
+    client = TestClient(create_app(router=OsrmRouter({BICYCLE: URLS[BICYCLE]}, fetch=FakeOsrm())))
+    r = client.post("/api/route-lines", json={"lines": [
+        {"mode": "bicycle", "points": [list(A), list(B)]},
+        {"mode": "auto", "points": [list(A), list(B)]}]})       # no car service
+    assert r.status_code == 200, r.text
+    lines = r.json()["lines"]
+    assert len(lines[0]) == 3 and lines[1] is None
+    assert client.post("/api/route-lines", json={"lines": "x"}).status_code == 400
+    plain = TestClient(create_app(router=None))
+    assert plain.post("/api/route-lines", json={"lines": [
+        {"mode": "bicycle", "points": [list(A), list(B)]}]}).json() == {"lines": [None]}

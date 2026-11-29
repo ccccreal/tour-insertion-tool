@@ -315,6 +315,10 @@ vehicle type (well under a second for 150 stops) and cached. A leg without
 a route, or a service that does not answer, falls back to crow-fly; the
 result says how many (`travel` in the API answer, a warning in the page).
 
+The map draws each tour along the streets of its network (bike or car),
+fetched after each change (`/api/route-lines`); without routing, or if a
+tour has no route, as straight lines between the stops.
+
 The uphill model (rider without motor): steady power of 180 W against
 gravity and rolling resistance for 160 kg (rider, bike, load), never below
 pushing speed (4 km/h); downhill up to 22 km/h. These are assumptions;

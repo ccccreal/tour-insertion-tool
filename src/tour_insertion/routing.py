@@ -35,6 +35,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from collections import OrderedDict
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 
@@ -114,6 +115,8 @@ class OsrmRouter:
         self._lock = threading.Lock()
         self._down_until: dict[str, float] = {}
         self.last_error = ""
+        self._lines: OrderedDict[tuple, list[Point] | None] = OrderedDict()
+        self.max_lines = 2000
 
     def serves(self, mode: str) -> bool:
         return mode in self.urls
@@ -200,6 +203,41 @@ class OsrmRouter:
                     for a, row in zip(rows, matrix):
                         for b, d in zip(cols, row):
                             cache[(a, b)] = d
+
+    def route_line(self, points: list[Point], mode: str) -> list[Point] | None:
+        """The driven way through the points in this order, as (lat, lon)
+        along the streets (for drawing on the map); None if there is no
+        route or the service is not available."""
+        stops = [_key(p) for p in points]
+        stops = [p for i, p in enumerate(stops) if i == 0 or p != stops[i - 1]]
+        if len(stops) < 2 or not self._up(mode):
+            return None
+        key = (mode, tuple(stops))
+        with self._lock:
+            if key in self._lines:
+                self._lines.move_to_end(key)
+                return self._lines[key]
+        path = ";".join(f"{p[1]:.5f},{p[0]:.5f}" for p in stops)
+        url = (f"{self.urls[mode]}/route/v1/driving/{path}"
+               f"?overview=full&geometries=geojson&steps=false")
+        try:
+            data = self.fetch(url)
+        except RoutingError as error:
+            if str(error).startswith("HTTP 4"):       # e.g. NoRoute: the service is fine
+                data = {"code": "NoRoute"}
+            else:
+                self.last_error = f"{mode}: {error}"
+                self._down_until[mode] = time.monotonic() + self.cooldown_s
+                return None
+        line = None
+        if data.get("code") == "Ok" and data.get("routes"):
+            coords = data["routes"][0].get("geometry", {}).get("coordinates") or []
+            line = [(round(c[1], 5), round(c[0], 5)) for c in coords] or None
+        with self._lock:
+            self._lines[key] = line
+            while len(self._lines) > self.max_lines:
+                self._lines.popitem(last=False)
+        return line
 
     def leg(self, a: Point, b: Point, mode: str) -> tuple[float, float] | None:
         """(distance m, time s) on the network; None if there is no route or

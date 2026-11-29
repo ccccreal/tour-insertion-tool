@@ -114,6 +114,7 @@ EXAMPLE_DEPOTS = {
 TEMPLATES = {"tours": "lyon/tours.csv", "orders": "lyon/orders.csv"}
 #: Stop lists for planning from scratch: examples/<name>/stops.xlsx + template.json
 PLAN_EXAMPLES = ("praxen", "standorte")
+MAX_ROUTE_LINES, MAX_ROUTE_POINTS = 200, 400     # /api/route-lines
 MAX_UPLOAD_BYTES = 2_000_000
 
 
@@ -428,6 +429,31 @@ def create_app(geocoder_factory: Callable[[Settings], Geocoder] | None = None,
     def routing_state():
         """Where travel times come from (shown on the page before a run)."""
         return RouteStats().json(router)
+
+    @app.post("/api/route-lines")
+    def route_lines(body: dict):
+        """The driven ways of tours, for drawing them along the streets.
+
+        body: {lines: [{mode: "bicycle"|"auto", points: [[lat, lon], ...]}]}
+        Returns {lines: [[[lat, lon], ...] or null, ...]} in the same order;
+        null = draw straight lines (no routing, no route).
+        """
+        lines = body.get("lines")
+        if not isinstance(lines, list) or len(lines) > MAX_ROUTE_LINES:
+            raise InputError(f"lines: a list of at most {MAX_ROUTE_LINES} tours")
+        out = []
+        for line in lines:
+            line = line if isinstance(line, dict) else {}
+            mode = line.get("mode") if line.get("mode") in MODES else BICYCLE
+            try:
+                points = [(float(p[0]), float(p[1])) for p in line.get("points") or []]
+            except (TypeError, ValueError, IndexError) as error:
+                raise InputError(f"bad points: {error}") from error
+            if len(points) > MAX_ROUTE_POINTS:
+                raise InputError(f"at most {MAX_ROUTE_POINTS} stops per tour")
+            got = router.route_line(points, mode) if router and router.serves(mode) else None
+            out.append(None if got is None else [list(p) for p in got])
+        return {"lines": out}
 
     @app.get("/api/legal")
     def legal_state(request: Request):
