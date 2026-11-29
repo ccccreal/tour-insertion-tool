@@ -102,7 +102,7 @@ def test_login_flow(client):
     assert client.get("/api/profiles").status_code == 401
     page = client.get("/login")
     assert page.status_code == 200 and "login.js" in page.text
-    for path in ("/login.js", "/style.css", "/i18n.js", "/api/health", "/api/legal"):
+    for path in ("/login.js", "/style.css", "/i18n.js", "/logo.png", "/api/health", "/api/legal"):
         assert client.get(path).status_code == 200, path
     assert client.get("/api/me").json() == {"user": None, "logout": True}
 

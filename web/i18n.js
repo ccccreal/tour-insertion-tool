@@ -317,7 +317,7 @@ const TEXT = {
   legal_privacy: { de: "Datenschutzerklärung", fr: "Protection des données", en: "Privacy notice" },
   legal_imprint: { de: "Impressum", fr: "Mentions légales", en: "Imprint" },
   // login page and logout (only with TOOL_AUTH=session)
-  login_tool: { de: "Tourplanung", fr: "Planification des tournées", en: "Tour planning" },
+  login_tool: { de: "Tour Planning Tool", fr: "Tour Planning Tool", en: "Tour Planning Tool" },
   login_title: { de: "Anmelden", fr: "Connexion", en: "Sign in" },
   login_user: { de: "Benutzername", fr: "Nom d'utilisateur", en: "User name" },
   login_password: { de: "Passwort", fr: "Mot de passe", en: "Password" },

@@ -382,7 +382,7 @@ def create_app(geocoder_factory: Callable[[Settings], Geocoder] | None = None,
     open_paths = ("/legal/", "/api/legal", "/api/health", "/api/me", "/api/logout")
     # the login page and what it needs
     login_paths = ("/login", "/login.js", "/api/login", "/style.css", "/i18n.js",
-                   "/favicon.svg")
+                   "/favicon.svg", "/logo.png")
 
     def who(request: Request) -> str | None:
         """The logged-in user: from the session, else from the proxy/Basic auth."""
