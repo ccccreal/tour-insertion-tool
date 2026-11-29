@@ -19,7 +19,7 @@ services:
   # for checks from the server itself.
   osrm-bike:
     image: ghcr.io/project-osrm/osrm-backend:v6.0.0
-    command: osrm-routed --algorithm ch --max-table-size 1000 --mmap /data/switzerland.osrm
+    command: osrm-routed /data/switzerland.osrm --algorithm ch --max-table-size 1000 --mmap
     ports:
       - "127.0.0.1:5001:5000"
     volumes:
@@ -34,7 +34,7 @@ services:
 
   osrm-car:
     image: ghcr.io/project-osrm/osrm-backend:v6.0.0
-    command: osrm-routed --algorithm ch --max-table-size 1000 --mmap /data/switzerland.osrm
+    command: osrm-routed /data/switzerland.osrm --algorithm ch --max-table-size 1000 --mmap
     ports:
       - "127.0.0.1:5002:5000"
     volumes:
