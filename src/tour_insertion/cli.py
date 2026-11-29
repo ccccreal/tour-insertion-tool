@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import json
 import sys
 from pathlib import Path
@@ -17,6 +18,7 @@ from tour_insertion.csv_io import (format_time, parse_time, read_rows, write_geo
                                    write_unplaced)
 from tour_insertion.geocoding import Geocoder
 from tour_insertion.load import max_load, over_capacity
+from tour_insertion.routing import ValhallaRouter
 from tour_insertion.pipeline import InputError, Settings, make_geocoder, plan_new, run
 from tour_insertion.stop_import import Template, order_rows
 
@@ -70,6 +72,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--geocode-cache", type=Path,
                    default=Path(".geocode_cache.json"),
                    help="cache file for geocoding results")
+    p.add_argument("--router-url", default=os.environ.get("TOOL_ROUTER_URL", ""),
+                   metavar="URL",
+                   help="Valhalla server for travel times on the street network, "
+                        "e.g. http://localhost:8002 (default: $TOOL_ROUTER_URL; "
+                        "none = crow-fly x detour factor)")
     return p
 
 
@@ -113,12 +120,13 @@ def main(argv: list[str] | None = None, geocoder: Geocoder | None = None) -> int
     except ValueError as error:
         raise SystemExit(f"bad time: {error}") from error
     geocoder = geocoder or make_geocoder(settings, args.geocode_cache)
+    router = ValhallaRouter(args.router_url) if args.router_url else None
     try:
         if args.stops:
             if args.tours or args.orders:
                 raise SystemExit("use either tours + orders or --stops, not both")
             rows, no_address = load_orders(args.stops, args.template)
-            result = plan_new(rows, settings, geocoder, no_address)
+            result = plan_new(rows, settings, geocoder, no_address, router=router)
         else:
             if not (args.tours and args.orders):
                 raise SystemExit("give tours.csv and orders.csv, or --stops")
@@ -126,7 +134,7 @@ def main(argv: list[str] | None = None, geocoder: Geocoder | None = None) -> int
             if no_address:
                 raise SystemExit(f"{len(no_address)} order(s) without address, "
                                  f"e.g. {no_address[0]['_where']}")
-            result = run(read_rows(args.tours), rows, settings, geocoder)
+            result = run(read_rows(args.tours), rows, settings, geocoder, router=router)
     except InputError as error:
         raise SystemExit(str(error)) from error
 
@@ -153,8 +161,16 @@ def main(argv: list[str] | None = None, geocoder: Geocoder | None = None) -> int
 
     if result.geocoding:
         print(f"geocoded {len(result.geocoding)} addresses")
-    print(f"{len(result.tours)} tours, {result.n_orders} new orders "
-          f"(crow-fly x {args.detour_factor}, {args.speed:g} m/min)")
+    travel = result.travel
+    if travel["source"] == "network":
+        how = "street network"
+        if travel["fallback"]:
+            how += f", {travel['fallback']} leg(s) crow-fly"
+    else:
+        how = f"crow-fly x {args.detour_factor}, {args.speed:g} m/min"
+        if travel["configured"]:
+            how += f"; routing not available: {travel['error']}"
+    print(f"{len(result.tours)} tours, {result.n_orders} new orders ({how})")
     position = {t.stop.stop_id: (s.tour.tour_id, i)
                 for s in result.schedules for i, t in enumerate(s.times)}
     for opt in result.inserted:

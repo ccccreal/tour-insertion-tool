@@ -235,7 +235,8 @@ items on board at once) and its own speed. Defaults (assumptions):
 | Auto (car) | 40 items | 20 km/h |
 
 Change them in the web page (*Vehicles*) or with `--vehicles file.json`,
-e.g. `{"Lastenvelo": {"capacity": 10, "speed_kmh": 15}}`. Empty capacity
+e.g. `{"Lastenvelo": {"capacity": 10, "speed_kmh": 15, "mode": "bicycle"}}`
+(`mode` only matters with street-network routing, see *Travel time estimate*). Empty capacity
 = no limit, empty speed = the general speed. A tour without vehicle has no
 limit. An unknown vehicle name stops the run with an error.
 
@@ -289,9 +290,35 @@ Stops never change tour. Moving stops between tours is not implemented.
 
 ## Travel time estimate
 
+Two ways, chosen by whether a routing service is set (`--router-url` or
+`TOOL_ROUTER_URL`, a [Valhalla](https://github.com/valhalla/valhalla)
+server, see DEPLOY.md section 8):
+
+**Street network (Valhalla, OpenStreetMap).** Each vehicle type has a
+*type*: bike or car (column *Type* in the page, `"mode": "bicycle"|"auto"`
+in `--vehicles`; without it, names like *Auto*, *Lieferwagen*, *van* mean
+car, everything else bike).
+
+    bike  time = Valhalla's bicycle time (cycle routes, with elevation:
+                 slower uphill, faster downhill, steep climbs avoided
+                 where a flatter way is not much longer); the vehicle's
+                 speed is the speed on flat ground
+    car   time = road distance / the vehicle's average speed (Valhalla's
+                 car times assume free traffic; the average speed already
+                 includes lights and parking)
+
+All legs between the stops of a run are fetched in one go (a matrix, split
+into requests of at most 2500 pairs) and cached. A leg without a route,
+or a routing service that does not answer, falls back to crow-fly; the
+result says how many (`travel` in the API answer, a warning in the page).
+
+**Crow-fly (no routing service).**
+
     distance = great-circle distance (haversine, WGS84) x detour factor (1.35)
-    time     = distance / speed (250 m/min = 15 km/h), rounded up to minutes
-    < 50 m   = same location, no travel time
+    time     = distance / speed (250 m/min = 15 km/h)
+
+In both cases: rounded up to whole minutes, < 50 m = same location (no
+travel time).
 
 Per stop the service time is added (default 3 min, column `service_min`), and
 the driver waits if a stop's time window has not opened yet. Comparing
@@ -309,9 +336,12 @@ Detour factor and speed are assumptions, not measured for any city.
   result does not depend on the row order in the CSV.
 - Stops that are already late in the original plan do not block insertions,
   but an insertion may not make any other stop late.
-- **Travel times are estimates:** crow-fly distance x detour factor (default
-  1.35) at constant speed (default 250 m/min = 15 km/h). Both are assumptions,
-  not measured for any city. Set them with `--detour-factor` and `--speed`.
+- **Travel times are estimates.** On the street network: OpenStreetMap
+  data, the vehicle speeds are assumptions (set them per vehicle type);
+  traffic, lights and finding the door are only in the average speed.
+  Without routing: crow-fly distance x detour factor (default 1.35) at
+  constant speed (default 15 km/h), not measured for any city
+  (`--detour-factor`, `--speed`).
 
 ## Roadmap
 

@@ -91,6 +91,21 @@ const TEXT = {
     fr: "Les horaires sont des estimations : vol d'oiseau × facteur de détour à vitesse constante. À vérifier avant l'envoi aux livreurs.",
     en: "Times are estimates: crow-fly distance × detour factor at constant speed. Check before sending to drivers."
   },
+  assumptions_network: {
+    de: "Zeiten aus dem Strassennetz (OpenStreetMap): Velos auf Velowegen mit Steigungen (bergauf langsamer, bergab schneller), Autos auf Strassen mit eurem Durchschnittstempo. Bitte vor dem Versand an Fahrer:innen prüfen.",
+    fr: "Horaires calculés sur le réseau routier (OpenStreetMap) : vélos sur les itinéraires cyclables avec dénivelé (plus lents en montée, plus rapides en descente), voitures sur les routes à votre vitesse moyenne. À vérifier avant l'envoi aux livreurs.",
+    en: "Times from the street network (OpenStreetMap): bikes on cycle routes with hills (slower uphill, faster downhill), cars on roads at your average speed. Check before sending to drivers."
+  },
+  route_down_warn: {
+    de: "Das Strassennetz ist gerade nicht erreichbar. Die Zeiten sind mit Luftlinie × Umwegfaktor gerechnet und deshalb ungenauer. Bitte später neu planen.",
+    fr: "Le réseau routier n'est pas joignable pour le moment. Les horaires sont calculés à vol d'oiseau × facteur de détour et donc moins précis. Merci de recalculer plus tard.",
+    en: "The street network is not reachable right now. Times use crow-fly × detour factor and are less accurate. Please plan again later."
+  },
+  route_fallback_warn: {
+    de: "Für {n} Strecke(n) wurde kein Weg im Strassennetz gefunden (z. B. Adresse abseits der Strasse). Dort gilt Luftlinie × Umwegfaktor.",
+    fr: "Aucun itinéraire trouvé sur le réseau pour {n} trajet(s) (p. ex. adresse loin d'une route). Ces trajets utilisent le vol d'oiseau × facteur de détour.",
+    en: "No route on the street network for {n} leg(s) (e.g. an address away from a road). Those legs use crow-fly × detour factor."
+  },
   col_order: { de: "Auftrag", fr: "Commande", en: "Order" },
   col_tour: { de: "Tour", fr: "Tournée", en: "Tour" },
   col_pos: { de: "Stopp Nr.", fr: "Arrêt n°", en: "Stop no." },
@@ -148,6 +163,10 @@ const TEXT = {
   sec_stops: { de: "Stopps", fr: "Arrêts", en: "Stops" },
   sec_planning: { de: "Planung", fr: "Planification", en: "Planning" },
   v_name: { de: "Name", fr: "Nom", en: "Name" },
+  v_mode: { de: "Art", fr: "Type", en: "Type" },
+  v_mode_help: { de: "Velo: Velowege und Steigungen. Auto: Strassennetz für Autos.", fr: "Vélo : itinéraires cyclables et dénivelé. Voiture : réseau routier.", en: "Bike: cycle routes and hills. Car: road network for cars." },
+  mode_bicycle: { de: "Velo", fr: "Vélo", en: "Bike" },
+  mode_auto: { de: "Auto", fr: "Voiture", en: "Car" },
   v_capacity: { de: "Items max.", fr: "Colis max.", en: "Max items" },
   v_speed: { de: "km/h", fr: "km/h", en: "km/h" },
   v_add: { de: "+ Fahrzeug", fr: "+ véhicule", en: "+ vehicle" },

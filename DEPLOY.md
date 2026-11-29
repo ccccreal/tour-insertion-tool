@@ -27,7 +27,7 @@ name on your computer, `<IPv4>` / `<IPv6>` = the server's addresses.
   ```
 - Backup and availability add-ons are not needed: nothing on the server
   is lost that cannot be rebuilt from git and your saved configuration
-  (section 9).
+  (section 10).
 - Data processing agreement with the hoster (Infomaniak: DPA in the
   Manager) and two-factor login for the hoster account.
 
@@ -170,7 +170,7 @@ curl -s  https://tour.example.ch/api/health; echo    # "ok": open for uptime che
 
 No rate limit for logins: Caddy needs a custom build with a plugin for
 it. Long generated passwords stored as bcrypt hashes make guessing
-hopeless; check the failed logins now and then (section 8) and add a rate
+hopeless; check the failed logins now and then (section 9) and add a rate
 limit only if someone really tries.
 
 ## 7. Terms of use, privacy notice, imprint
@@ -191,7 +191,58 @@ sudo docker compose up -d
 On the next visit every user accepts the terms once; the footer links the
 three pages. Any change to `terms.html` asks everyone again.
 
-## 8. Day to day
+## 8. Street network routing (Valhalla)
+
+Without it, travel times are crow-fly x detour factor. With it, the tool
+asks a [Valhalla](https://github.com/valhalla/valhalla) service on the same
+server (OpenStreetMap data of Switzerland, with elevation):
+
+- cargo bikes: Valhalla's bicycle time on cycle routes, with the vehicle's
+  speed as the speed on flat ground; slower uphill, faster downhill, and
+  steep climbs are avoided where a flatter way is not much longer;
+- cars: road distance / the vehicle's average speed.
+
+Only coordinates go to Valhalla, inside the server; no addresses, and
+nothing leaves the machine. A leg without a route (or Valhalla down) falls
+back to crow-fly, and the page says so.
+
+The first build (map + elevation tiles) needs about 3 GB of memory for
+an hour or so. On a 2 GB server add a swap file for the build only:
+
+```bash
+sudo fallocate -l 4G /swapfile && sudo chmod 600 /swapfile
+sudo mkswap /swapfile && sudo swapon /swapfile
+sudo mkdir -p /srv/valhalla && sudo chmod 777 /srv/valhalla
+```
+
+Add the `valhalla` service and `TOOL_ROUTER_URL` to `compose.override.yaml`
+(see `deploy/compose.override.yaml.example`), with `force_rebuild: "True"`
+for the first start only, then:
+
+```bash
+sudo docker compose up -d
+sudo docker compose logs -f valhalla          # until the service answers
+curl -s http://127.0.0.1:8002/status          # {"version": ...}
+```
+
+Afterwards: remove the `force_rebuild` line, `sudo docker compose up -d`,
+and switch the swap off again (uploads must stay in memory, not on disk):
+
+```bash
+sudo swapoff /swapfile && sudo rm /swapfile
+```
+
+Check from the server:
+
+```bash
+curl -s http://127.0.0.1:8002/sources_to_targets -d '{"sources":[{"lat":47.3769,"lon":8.5417}],
+  "targets":[{"lat":47.3600,"lon":8.5600}],"costing":"bicycle","units":"kilometers"}'
+```
+
+New map data (monthly, with the routine in section 9): set
+`force_rebuild: "True"` again with swap on, as above.
+
+## 9. Day to day
 
 | task | command (on the server, in /srv/tour-tool) |
 |---|---|
@@ -203,8 +254,9 @@ three pages. Any change to `terms.html` asks everyone again.
 | web log | `sudo tail -n 20 /var/log/caddy/tour.log` |
 | reboot needed? | `cat /var/run/reboot-required` |
 | failed logins (someone guessing?) | `sudo grep -c '"status":401' /var/log/caddy/tour.log` |
+| is routing up? | `curl -s http://127.0.0.1:8002/status` (the page warns when it falls back to crow-fly) |
 
-## 9. What to keep outside the server
+## 10. What to keep outside the server
 
 Not secret (a note is fine): server IP, product, domain.
 Secret (password manager): SSH key passphrase, hoster login,

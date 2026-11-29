@@ -46,6 +46,8 @@ from tour_insertion.model import InsertionOption, Schedule, Stop, Tour
 from tour_insertion.optimize import improve_tour, moved_stops
 from tour_insertion.planner import REASON_NO_TOURS, Unplaced, insert_orders
 from tour_insertion.schedule import forward_pass
+from tour_insertion.routing import (BICYCLE, RouteStats, RoutedModel, RoutingError,
+                                    ValhallaRouter, mode_of)
 from tour_insertion.traveltime import CachedModel, CrowFlyModel, TravelModel
 
 
@@ -57,9 +59,10 @@ class InputError(ValueError):
 #: with trailer carries 10 items at 15 km/h (crow-fly x detour), a car 40
 #: items (the cautious end of "40-50") at 20 km/h in town incl. parking.
 #: "count" (vehicles available) is only used when planning from scratch.
+#: "mode" picks the street network with a routing service: bicycle | auto.
 DEFAULT_VEHICLES = {
-    "Lastenvelo": {"capacity": 10, "speed_kmh": 15, "count": 4},
-    "Auto": {"capacity": 40, "speed_kmh": 20, "count": 1},
+    "Lastenvelo": {"capacity": 10, "speed_kmh": 15, "count": 4, "mode": "bicycle"},
+    "Auto": {"capacity": 40, "speed_kmh": 20, "count": 1, "mode": "auto"},
 }
 
 
@@ -72,7 +75,8 @@ class Settings:
     min_score: float = 0.5
     optimize: bool = False
     vehicle_priority: bool = False      # plan_new: vehicle types in table order
-    # Vehicle types: name -> {"capacity": items, "speed_kmh": km/h}. A tour
+    # Vehicle types: name -> {"capacity": items, "speed_kmh": km/h,
+    # "mode": "bicycle"|"auto" (street network only)}. A tour
     # gets its type from the 'vehicle' column. Missing capacity = no limit,
     # missing speed = speed_m_per_min. Tours without a vehicle: no limit.
     vehicles: Mapping[str, Mapping[str, float | int | None]] = field(
@@ -95,14 +99,22 @@ class Settings:
                 "tolerance_min": self.tolerance_min}
 
 
-def apply_vehicles(tours: Mapping[str, Tour], settings: Settings
-                   ) -> tuple[dict[str, Tour], CrowFlyModel, dict[str, TravelModel]]:
+def apply_vehicles(tours: Mapping[str, Tour], settings: Settings,
+                   router: ValhallaRouter | None = None, stats: RouteStats | None = None
+                   ) -> tuple[dict[str, Tour], TravelModel, dict[str, TravelModel]]:
     """Set each tour's capacity from its vehicle type and build the travel
     model per tour (vehicles may have their own speed).
 
+    With a router, travel comes from the street network (bicycle or car
+    network per vehicle type; bicycle times include hills, see routing.py);
+    without, crow-fly x detour factor / speed.
+
     Returns (tours, default model, model per tour_id).
     """
-    model = CrowFlyModel(settings.detour_factor, settings.speed_m_per_min)
+    crow = CrowFlyModel(settings.detour_factor, settings.speed_m_per_min)
+    stats = stats if stats is not None else RouteStats()
+    model: TravelModel = (RoutedModel(router, BICYCLE, settings.speed_m_per_min, crow, stats)
+                          if router else crow)
     unknown = sorted({t.vehicle for t in tours.values()
                       if t.vehicle and t.vehicle not in settings.vehicles})
     if unknown:
@@ -115,9 +127,38 @@ def apply_vehicles(tours: Mapping[str, Tour], settings: Settings
         capacity = spec.get("capacity")
         out[tour_id] = replace(tour, capacity=None if capacity in (None, "") else int(capacity))
         speed = spec.get("speed_kmh")
-        if speed not in (None, ""):
-            models[tour_id] = CrowFlyModel(settings.detour_factor, float(speed) * 1000 / 60)
+        per_min = settings.speed_m_per_min if speed in (None, "") else float(speed) * 1000 / 60
+        if router:
+            models[tour_id] = RoutedModel(router, mode_of(spec, tour.vehicle) if tour.vehicle
+                                          else BICYCLE, per_min,
+                                          CrowFlyModel(settings.detour_factor, per_min), stats)
+        elif speed not in (None, ""):
+            models[tour_id] = CrowFlyModel(settings.detour_factor, per_min)
     return out, model, models
+
+
+def warm_routes(router: ValhallaRouter | None, stats: RouteStats, points,
+                models: Mapping[str, TravelModel], default: TravelModel) -> None:
+    """Fetch the network distances between all points at once (one matrix
+    per vehicle mode). A failure is noted in stats; planning goes on with
+    crow-fly for the missing pairs."""
+    if router is None:
+        return
+    points = list(points)
+    profiles = {(m.mode, m.speed_kmh) for m in [default, *models.values()]
+                if isinstance(m, RoutedModel)}
+    for mode, speed in sorted(profiles):
+        try:
+            router.prefetch(points, mode, speed)
+        except RoutingError as error:
+            stats.error = str(error)
+
+
+def tour_points(tours: Mapping[str, Tour], *more) -> list:
+    points = [(s.lat, s.lon) for tour in tours.values() for s in tour.stops]
+    for group in more:
+        points += [(s.lat, s.lon) for s in group if s is not None]
+    return points
 
 
 @dataclass(frozen=True)
@@ -144,6 +185,8 @@ class RunResult:
     geocoding: list[GeocodeResult] = field(default_factory=list)
     skipped: list[Unplaced] = field(default_factory=list)   # tour stops left out
     changes: list[TourChange] = field(default_factory=list)  # only with optimize
+    # where the travel times came from (see routing.RouteStats.json)
+    travel: dict = field(default_factory=lambda: RouteStats().json(None))
 
     @property
     def n_orders(self) -> int:
@@ -195,7 +238,7 @@ def geocode_rows(tour_rows: list[dict], order_rows: list[dict],
 
 
 def run(tour_rows: list[dict], order_rows: list[dict], settings: Settings,
-        geocoder: Geocoder | None = None) -> RunResult:
+        geocoder: Geocoder | None = None, router: ValhallaRouter | None = None) -> RunResult:
     """Insert orders into tours. `rows` are dicts as read from the CSV
     files; rows without lat/lon are geocoded (and changed in place)."""
     if not tour_rows:
@@ -219,7 +262,10 @@ def run(tour_rows: list[dict], order_rows: list[dict], settings: Settings,
     tours = {t: frame_tour(tour, settings, start, end) for t, tour in tours.items()}
     orders = [cap_window(o, settings) for o in orders]
     geo_results = end_results + geo_results
-    tours, model, models = apply_vehicles(tours, settings)
+    stats = RouteStats()
+    tours, model, models = apply_vehicles(tours, settings, router, stats)
+    warm_routes(router, stats, tour_points(tours, orders), models, model)
+    travel = lambda: stats.json(router)  # noqa: E731  (read after planning)
 
     def model_of(tour_id: str) -> TravelModel:
         return models.get(tour_id, model)
@@ -234,7 +280,7 @@ def run(tour_rows: list[dict], order_rows: list[dict], settings: Settings,
         schedules = [forward_pass(plain.tours[t], model_of(t)) for t in sorted(plain.tours)]
         return RunResult(tours, orders, plain.inserted,
                          geo_unplaced + plain.unplaced, schedules, geo_results,
-                         skipped)
+                         skipped, travel=travel())
 
     # Optimize the given tours first (a poor plan also misleads WHERE new
     # orders go), insert, then optimize once more with the new stops.
@@ -252,7 +298,7 @@ def run(tour_rows: list[dict], order_rows: list[dict], settings: Settings,
                                   moved_stops(plain.tours[t], final[t])))
     return RunResult(tours, orders, result.inserted,
                      geo_unplaced + result.unplaced, schedules, geo_results,
-                     skipped, changes)
+                     skipped, changes, travel=travel())
 
 
 # --------------------------------------------------------------------------
@@ -381,7 +427,8 @@ def prepare_stops(order_rows: list[dict], settings: Settings, geocoder: Geocoder
 
 
 def plan_new(order_rows: list[dict], settings: Settings, geocoder: Geocoder | None = None,
-             no_address: list[dict] = (), fixed: Mapping[str, Tour] | None = None) -> RunResult:
+             no_address: list[dict] = (), fixed: Mapping[str, Tour] | None = None,
+             router: ValhallaRouter | None = None) -> RunResult:
     """Plan tours from scratch: every vehicle starts with an empty tour
     (start -> end), all stops are inserted with the same cheapest insertion
     as for overnight orders, then every tour is improved.
@@ -413,7 +460,9 @@ def plan_new(order_rows: list[dict], settings: Settings, geocoder: Geocoder | No
     if not empty and not fixed:
         raise InputError("planning without tours needs at least one vehicle "
                          "(set how many of each type are available)")
-    everything, model, models = apply_vehicles({**fixed, **empty}, settings)
+    stats = RouteStats()
+    everything, model, models = apply_vehicles({**fixed, **empty}, settings, router, stats)
+    warm_routes(router, stats, tour_points(everything, orders), models, model)
     model = CachedModel(model)
     models = {t: CachedModel(m) for t, m in models.items()}
     options = settings.insertion_options
@@ -464,4 +513,4 @@ def plan_new(order_rows: list[dict], settings: Settings, geocoder: Geocoder | No
                 if o.tour_id in renamed]
     problems = [u for u in prepared.unplaced if u.order_id not in fixed_ids]
     return RunResult(final, orders, inserted, problems + unplaced, schedules,
-                     prepared.geocoding)
+                     prepared.geocoding, travel=stats.json(router))

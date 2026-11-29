@@ -77,7 +77,8 @@ from tour_insertion.geocoding import Geocoder
 from tour_insertion.model import Schedule, Stop, Tour
 from tour_insertion.pipeline import (DEFAULT_VEHICLES, InputError, RunResult, Settings,
                                      apply_vehicles, make_geocoder, plan_new, prepare_stops,
-                                     run)
+                                     run, tour_points, warm_routes)
+from tour_insertion.routing import MODES, RouteStats, ValhallaRouter
 from tour_insertion.stop_import import (REASON_NO_ADDRESS, Template, inspect, read_tables,
                                         stops_template_csv, stops_template_xlsx, table_to_csv)
 from tour_insertion.stop_import import order_rows as import_rows
@@ -156,7 +157,12 @@ def vehicles_from_json(data) -> dict:
             count = int(spec.get("count") or 0)
         except (TypeError, ValueError) as error:
             raise InputError(f"bad vehicle {name!r}: count must be a whole number") from error
+        mode = str(spec.get("mode") or "").strip().lower()
+        if mode and mode not in MODES:
+            raise InputError(f"bad vehicle {name!r}: mode must be one of {', '.join(MODES)}")
         out[name] = {"capacity": capacity, "speed_kmh": speed, "count": max(count, 0)}
+        if mode:
+            out[name]["mode"] = mode
     return out
 
 
@@ -176,10 +182,13 @@ def stop_from_json(d: dict) -> Stop:
         raise InputError(f"bad stop {d!r}: {error}") from error
 
 
-def tours_from_json(data: list | None, settings: Settings
-                    ) -> tuple[dict[str, Tour], set[str], CrowFlyModel, dict]:
+def tours_from_json(data: list | None, settings: Settings,
+                    router: ValhallaRouter | None = None, stats: RouteStats | None = None,
+                    extra=()) -> tuple[dict[str, Tour], set[str], CrowFlyModel, dict]:
     """Tours as sent by the page; capacity and speed come from the vehicle
-    types in the settings (same rules as for a planning run)."""
+    types in the settings (same rules as for a planning run). With a router
+    the network times between all stops (and `extra` stops) are fetched in
+    one go."""
     tours, moved = {}, set()
     for t in data or []:
         stops = tuple(stop_from_json(d) for d in t.get("stops") or [])
@@ -187,7 +196,10 @@ def tours_from_json(data: list | None, settings: Settings
         tour_id = str(t.get("tour_id"))
         tours[tour_id] = Tour(tour_id, stops, vehicle=str(t.get("vehicle") or ""),
                               start=None if settings.start_at_depot else settings.day_start)
-    tours, model, models = apply_vehicles(tours, settings)
+    tours, model, models = apply_vehicles(tours, settings, router, stats)
+    if router is not None:
+        warm_routes(router, stats if stats is not None else RouteStats(),
+                    tour_points(tours, extra), models, model)
     return tours, moved, model, models
 
 
@@ -290,6 +302,7 @@ def result_json(r: RunResult, settings: Settings, mode: str = "insert") -> dict:
                      "after": c.minutes_after, "saved": c.saved,
                      "moved": len(c.moved)} for c in r.changes],
         "n_orders": r.n_orders,
+        "travel": r.travel,
         "csv": {"tours": schedules_to_csv(r.schedules, moved),
                 "unplaced": unplaced_to_csv(r.unplaced),
                 "skipped": skipped_to_csv(r.skipped),
@@ -301,8 +314,20 @@ def result_json(r: RunResult, settings: Settings, mode: str = "insert") -> dict:
 # App
 # --------------------------------------------------------------------------
 
-def create_app(geocoder_factory: Callable[[Settings], Geocoder] | None = None) -> FastAPI:
-    """The FastAPI app. `geocoder_factory` is replaced in tests."""
+def make_router() -> ValhallaRouter | None:
+    """Street-network routing from TOOL_ROUTER_URL (Valhalla); None = crow-fly."""
+    url = os.environ.get("TOOL_ROUTER_URL", "").strip()
+    if not url:
+        return None
+    return ValhallaRouter(url, max_pairs=int(os.environ.get("TOOL_ROUTER_MAX_PAIRS", "2500")),
+                          timeout=float(os.environ.get("TOOL_ROUTER_TIMEOUT", "60")))
+
+
+def create_app(geocoder_factory: Callable[[Settings], Geocoder] | None = None,
+               router: ValhallaRouter | None | str = "env") -> FastAPI:
+    """The FastAPI app. `geocoder_factory` and `router` are replaced in tests
+    (router "env": from TOOL_ROUTER_URL)."""
+    router = make_router() if router == "env" else router
     mode = os.environ.get("TOOL_GEOCODE_CACHE_MODE", "file").strip().lower()
     if mode not in ("file", "memory", "off"):
         raise ValueError(f"TOOL_GEOCODE_CACHE_MODE must be file, memory or off, not {mode!r}")
@@ -395,6 +420,11 @@ def create_app(geocoder_factory: Callable[[Settings], Geocoder] | None = None) -
     @app.get("/api/health")
     def health():
         return "ok"
+
+    @app.get("/api/routing")
+    def routing_state():
+        """Where travel times come from (shown on the page before a run)."""
+        return RouteStats().json(router)
 
     @app.get("/api/legal")
     def legal_state(request: Request):
@@ -576,12 +606,14 @@ def create_app(geocoder_factory: Callable[[Settings], Geocoder] | None = None) -
         # a worker thread, so the server keeps answering other requests
         # (the page itself, other users) in the meantime.
         if tours is None or not tours.filename:
-            result = await run_in_threadpool(plan_new, rows, s, get_geocoder(s), no_address, fixed)
+            result = await run_in_threadpool(plan_new, rows, s, get_geocoder(s), no_address,
+                                             fixed, router=router)
             out = result_json(result, s, "new")
             out["locked"] = list(fixed)
             return out
         tour_rows = read_rows_text(await read_upload(tours), tours.filename or "tours")
-        result = await run_in_threadpool(run, tour_rows, rows, s, get_geocoder(s))
+        result = await run_in_threadpool(run, tour_rows, rows, s, get_geocoder(s),
+                                         router=router)
         result.unplaced = [unplaced_from_row(r, "order_id", REASON_NO_ADDRESS, s.service_min)
                            for r in no_address] + result.unplaced
         return result_json(result, s)
@@ -589,12 +621,14 @@ def create_app(geocoder_factory: Callable[[Settings], Geocoder] | None = None) -
     @app.post("/api/schedule")
     def schedule(body: dict):
         s = settings_from_json(body.get("settings"))
-        tours, moved, model, models = tours_from_json(body.get("tours"), s)
+        stats = RouteStats()
+        tours, moved, model, models = tours_from_json(body.get("tours"), s, router, stats)
         schedules = [forward_pass(t, models.get(i, model)) for i, t in tours.items()]
         unplaced = [unplaced_from_json(d) for d in body.get("unplaced") or []]
         return {
             "tours": [schedule_json(sc, s.tolerance_min, frozenset(moved))
                       for sc in schedules],
+            "travel": stats.json(router),
             "csv": {"tours": schedules_to_csv(schedules, frozenset(moved)),
                     "unplaced": unplaced_to_csv(unplaced)},
         }
@@ -609,8 +643,10 @@ def create_app(geocoder_factory: Callable[[Settings], Geocoder] | None = None) -
         Returns {"inserted": false} if no tour has a feasible position.
         """
         s = settings_from_json(body.get("settings"))
-        tours, moved, model, models = tours_from_json(body.get("tours"), s)
+        stats = RouteStats()
         new_stop = stop_from_json(body.get("stop") or {})
+        tours, moved, model, models = tours_from_json(body.get("tours"), s, router, stats,
+                                                      [new_stop])
         only = body.get("tour_id")
         candidates = {only: tours[only]} if only in tours else tours
         try:
@@ -620,7 +656,7 @@ def create_app(geocoder_factory: Callable[[Settings], Geocoder] | None = None) -
             raise InputError(str(error)) from error
         if not result.inserted:
             reason = result.unplaced[0].reason if result.unplaced else ""
-            return {"inserted": False, "reason": reason}
+            return {"inserted": False, "reason": reason, "travel": stats.json(router)}
         tours.update(result.tours)
         moved.add(new_stop.stop_id)
         schedules = [forward_pass(tours[t], models.get(t, model)) for t in tours]
@@ -629,6 +665,7 @@ def create_app(geocoder_factory: Callable[[Settings], Geocoder] | None = None) -
         option = result.inserted[0]
         return {
             "inserted": True, "tour_id": option.tour_id, "delta": round(option.delta, 1),
+            "travel": stats.json(router),
             "tours": [schedule_json(sc, s.tolerance_min, frozenset(moved)) for sc in schedules],
             "csv": {"tours": schedules_to_csv(schedules, frozenset(moved)),
                     "unplaced": unplaced_to_csv(unplaced),
@@ -640,10 +677,11 @@ def create_app(geocoder_factory: Callable[[Settings], Geocoder] | None = None) -
         if fmt not in ("xlsx", "pdf"):
             raise HTTPException(404)
         s = settings_from_json(body.get("settings"))
-        tours, _, model, models = tours_from_json(body.get("tours"), s)
         only = body.get("tour_id")
+        data_tours = body.get("tours") or []
         if only:
-            tours = {only: tours[only]} if only in tours else {}
+            data_tours = [t for t in data_tours if str(t.get("tour_id")) == str(only)]
+        tours, _, model, models = tours_from_json(data_tours, s, router, RouteStats())
         schedules = [forward_pass(t, models.get(i, model)) for i, t in tours.items()]
         lang = str(body.get("lang") or "de")
         name = f"tour_{only}" if only else "tours"

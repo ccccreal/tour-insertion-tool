@@ -146,7 +146,9 @@ def test_insert_endpoint_places_a_stop(client):
     late = dict(stop, tw_end=481)
     r = client.post("/api/insert", json={"settings": body["settings"], "tours": body["tours"],
                                          "stop": late})
-    assert r.json() == {"inserted": False, "reason": "no_feasible_position"}
+    out = r.json()
+    assert (out["inserted"], out["reason"]) == (False, "no_feasible_position")
+    assert out["travel"]["source"] == "crow_fly"
     # same id twice -> 400
     dup = dict(stop, stop_id="T1-01")
     assert client.post("/api/insert", json={"tours": body["tours"], "stop": dup}).status_code == 400

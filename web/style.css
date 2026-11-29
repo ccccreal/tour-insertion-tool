@@ -125,6 +125,7 @@ table.vehicles th { font-size: 12px; font-weight: 400; padding: 2px 4px; }
 table.vehicles td { padding: 2px 4px; border: 0; }
 table.vehicles input { width: 100%; box-sizing: border-box; padding: 4px 6px; font-size: 13px; }
 table.vehicles .v-name { min-width: 80px; }
+table.vehicles select { width: 100%; box-sizing: border-box; padding: 3px 4px; font-size: 13px; }
 
 /* Pickup stops: inverted marker (see stopIcon) */
 .stop-icon { position: relative; }

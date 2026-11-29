@@ -46,10 +46,10 @@
 
       <h3 data-i18n="vehicles"></h3>
       <table class="vehicles">
-        <thead><tr><th data-i18n="v_name"></th><th class="only-new" data-i18n="v_count"></th><th data-i18n="v_capacity"></th><th data-i18n="v_speed"></th><th></th></tr></thead>
+        <thead><tr><th data-i18n="v_name"></th><th data-i18n="v_mode"></th><th class="only-new" data-i18n="v_count"></th><th data-i18n="v_capacity"></th><th data-i18n="v_speed"></th><th></th></tr></thead>
         <tbody id="vehicles"></tbody>
         <tfoot><tr class="v-default">
-          <td data-i18n="v_default"></td><td class="only-new"></td><td class="muted">–</td>
+          <td data-i18n="v_default"></td><td class="muted" data-i18n="mode_bicycle"></td><td class="only-new"></td><td class="muted">–</td>
           <td><input id="speed" type="number" min="5" max="60" step="0.5"></td><td></td>
         </tr></tfoot>
       </table>
@@ -143,7 +143,7 @@
       <div id="placing" class="placing-banner" hidden></div>
       <div id="map"></div>
       <div id="open"></div>
-      <p class="small muted" data-i18n="assumptions"></p>
+      <p id="assumptions" class="small muted" data-i18n="assumptions"></p>
 
       <div id="results" hidden>
         <div id="tables"></div>

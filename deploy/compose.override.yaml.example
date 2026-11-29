@@ -1,10 +1,36 @@
 # Server-only additions to compose.yaml. Copy to /srv/tour-tool/compose.override.yaml
 # (docker compose reads it automatically; it is not in git).
-# Turns on the terms of use: put terms.html, privacy.html, imprint.html in
-# /srv/tour-tool/legal/ first.
+# Turns on the terms of use (put terms.html, privacy.html, imprint.html in
+# /srv/tour-tool/legal/ first) and the street-network routing.
 services:
   tool:
     environment:
       TOOL_LEGAL_DIR: /legal
+      TOOL_ACCESS_LOG: "off"
+      # travel times on the street network (section 8 of DEPLOY.md)
+      TOOL_ROUTER_URL: http://valhalla:8002
     volumes:
       - ./legal:/legal:ro
+
+  # Valhalla routing, Switzerland, with elevation (hills for cargo bikes).
+  # Reachable only from the tool and from the server itself.
+  valhalla:
+    image: ghcr.io/valhalla/valhalla-scripted:latest
+    ports:
+      - "127.0.0.1:8002:8002"
+    volumes:
+      - /srv/valhalla:/custom_files
+    environment:
+      tile_urls: https://download.geofabrik.de/europe/switzerland-latest.osm.pbf
+      server_threads: "1"
+      build_elevation: "True"
+      build_admins: "True"
+      build_time_zones: "False"
+      build_transit: "False"
+      # force_rebuild: "True"      # first start and new map data only
+    logging:
+      driver: local
+      options:
+        max-size: "5m"
+        max-file: "3"
+    restart: unless-stopped

@@ -24,7 +24,8 @@ const state = {
   placing: null,              // {kind: "unplaced"|"skipped", index} while waiting for a map click
   selected: null,             // tour_id shown below the map (null = overview)
   draft: null,                // before planning: {stops, start, end, building} (tours by hand)
-  locked: new Set()           // tours planned by hand (kept by the automatic planning)
+  locked: new Set(),          // tours planned by hand (kept by the automatic planning)
+  travel: null                // where travel times come from (/api/routing, then each answer)
 };
 let map = null, layer = null, highlight = null, legend = null;
 const markers = new Map();    // stop_id -> marker, to open a popup from the tables
@@ -95,6 +96,8 @@ async function init() {
     state.examples = await (await fetch("api/examples")).json();
     state.planExamples = await (await fetch("api/plan-examples")).json();
     state.exampleDepots = await (await fetch("api/example-depots")).json();
+    state.travel = await (await fetch("api/routing")).json();
+    renderAssumptions();
   } catch (e) {
     showError("Server not reachable: " + e);
   }
@@ -416,8 +419,17 @@ function applyProfile(name) {
   if (p.day_end !== undefined && p.day_end !== null) $("day-end").value = hhmm(p.day_end);
 }
 
-// Vehicle types: name, capacity (items), speed (km/h). A tour uses the
-// type named in the 'vehicle' column of the tours file.
+// Same rule as the server (routing.py guess_mode): car words -> "auto".
+const CAR_WORDS = ["auto", "car", "pkw", "lieferwagen", "transporter", "van", "voiture",
+                   "camion", "lkw", "kombi", "camionnette", "fourgon", "fourgonnette"];
+function guessMode(name) {
+  const words = (name || "").toLowerCase().match(/\p{L}+/gu) || [];
+  return words.some(w => CAR_WORDS.includes(w) || w.startsWith("auto") ||
+                         ["auto", "wagen", "transporter"].some(e => w.endsWith(e))) ? "auto" : "bicycle";
+}
+
+// Vehicle types: name, mode (bike/car network), capacity (items), speed
+// (km/h). A tour uses the type named in the 'vehicle' column of the tours file.
 function vehicleRow(name, spec) {
   const cell = (cls, value, type) => h("td", {}, h("input", {
     class: cls, type, value: value ?? "", min: type === "number" ? "0" : null,
@@ -426,7 +438,17 @@ function vehicleRow(name, spec) {
   const up = h("button", { type: "button", class: "small-button", title: t("v_up") }, "▲");
   const count = cell("v-count", spec.count ?? 0, "number");
   count.classList.add("only-new");
-  const row = h("tr", {}, cell("v-name", name, "text"), count, cell("v-capacity", spec.capacity, "number"),
+  const mode = h("select", { class: "v-mode", title: t("v_mode_help") },
+    h("option", { value: "bicycle", "data-i18n": "mode_bicycle" }, t("mode_bicycle")),
+    h("option", { value: "auto", "data-i18n": "mode_auto" }, t("mode_auto")));
+  mode.value = spec.mode || guessMode(name);
+  mode.dataset.auto = spec.mode ? "" : "1";       // follows the name until chosen by hand
+  mode.addEventListener("change", () => { mode.dataset.auto = ""; });
+  const nameCell = cell("v-name", name, "text");
+  nameCell.querySelector("input").addEventListener("input", e => {
+    if (mode.dataset.auto) mode.value = guessMode(e.target.value);
+  });
+  const row = h("tr", {}, nameCell, h("td", {}, mode), count, cell("v-capacity", spec.capacity, "number"),
                 cell("v-speed", spec.speed_kmh, "number"), h("td", { class: "nowrap" }, up, remove));
   remove.addEventListener("click", () => row.remove());
   up.addEventListener("click", () => { if (row.previousElementSibling) row.parentNode.insertBefore(row, row.previousElementSibling); });
@@ -444,7 +466,8 @@ function readVehicles() {
     if (!name) continue;
     const capacity = row.querySelector(".v-capacity").value.trim();
     const speed = row.querySelector(".v-speed").value.trim();
-    out[name] = { capacity: capacity === "" ? null : Math.round(Number(capacity)),
+    out[name] = { mode: row.querySelector(".v-mode").value,
+                  capacity: capacity === "" ? null : Math.round(Number(capacity)),
                   speed_kmh: speed === "" ? null : Number(speed),
                   count: Math.max(0, Math.round(Number(row.querySelector(".v-count").value) || 0)) };
   }
@@ -538,6 +561,7 @@ function setPlan(data) {
   Object.assign(state, {
     draft: null, locked: new Set(data.locked || []),
     plan: data, settings: data.settings, tours: data.tours, unplaced: data.unplaced,
+    travel: data.travel || state.travel,
     skipped: data.skipped, geocoding: data.geocoding, changes: data.changes, csv: data.csv,
     deltas: Object.fromEntries(data.inserted.map(o => [o.order_id, o.delta])),
     manual: new Set(), placed: new Set(), hidden: new Set(), history: [], placing: null,
@@ -920,6 +944,7 @@ async function rescheduleHand() {
     const data = await response.json();
     if (!response.ok) throw new Error(data.detail || response.status);
     state.tours = data.tours;
+    if (data.travel) state.travel = data.travel;
   } catch (e) {
     showError(t("error") + "\n" + e);
   }
@@ -1040,6 +1065,7 @@ async function moveStop(source, target) {
     if (!response.ok) throw new Error(data.detail || response.status);
     state.history.push(before);
     state.tours = data.tours;
+    if (data.travel) state.travel = data.travel;
     state.unplaced = unplaced;
     state.csv = Object.assign({}, state.csv, data.csv);
     state.manual.add(stop.stop_id);
@@ -1109,6 +1135,7 @@ async function placeAt(latlng) {
     const data = await response.json();
     if (!response.ok) throw new Error(data.detail || response.status);
     state.history.push(before);
+    if (data.travel) state.travel = data.travel;
     if (data.inserted) {
       state.tours = data.tours;
       state.unplaced = unplaced;
@@ -1162,6 +1189,7 @@ function render() {
   modeTexts();
   renderMetrics();
   renderWarnings();
+  renderAssumptions();
   renderMap();
   renderOpen();
   renderTables();
@@ -1192,8 +1220,20 @@ function renderMetrics() {
       h("div", { class: "label" }, t(key)), h("div", { class: "value" }, value))));
 }
 
+// Street network or crow-fly: the note under the map says which.
+function renderAssumptions() {
+  const el = $("assumptions");
+  el.dataset.i18n = state.travel && state.travel.source === "network" ? "assumptions_network" : "assumptions";
+  el.textContent = t(el.dataset.i18n);
+}
+
 function renderWarnings() {
   const items = [];
+  const tr = state.travel;
+  if (tr && tr.configured && tr.source !== "network")
+    items.push(h("div", { class: "warning" }, t("route_down_warn")));
+  else if (tr && tr.fallback)
+    items.push(h("div", { class: "warning" }, t("route_fallback_warn", { n: tr.fallback })));
   if (state.skipped.length) items.push(h("div", { class: "warning" }, t("skipped_warn", { n: state.skipped.length })));
   const late = lateCount();
   if (late) items.push(h("div", { class: "warning" }, t("late_warn", { n: late })));
