@@ -99,17 +99,21 @@ class ValhallaRouter:
 
     url        base URL, e.g. http://valhalla:8002
     max_pairs  sources x targets per request (Valhalla's default limit is
-               2500 location pairs; bigger matrices are split)
+               2500 location pairs; bigger matrices are split, which costs
+               more in total: raise the limit in valhalla.json and here)
+    budget_s   time for fetching the legs of one planning run; after that
+               the rest is crow-fly (with a warning)
     """
 
     def __init__(self, url: str, fetch: Fetch | None = None, max_pairs: int = 2500,
                  timeout: float = 60.0, cooldown_s: float = 60.0,
-                 max_cached: int = 2_000_000):
+                 max_cached: int = 2_000_000, budget_s: float = 120.0):
         self.url = url.rstrip("/")
         self.fetch = fetch or (lambda path, body: http_post_json(self.url + path, body, timeout))
         self.max_pairs = max(1, max_pairs)
         self.cooldown_s = cooldown_s
         self.max_cached = max_cached
+        self.budget_s = budget_s             # per planning run, see warm_routes
         self._cache: dict[str, dict[tuple[Point, Point], tuple[float, float] | None]] = {}
         self._lock = threading.Lock()
         self._down_until = 0.0
@@ -162,36 +166,56 @@ class ValhallaRouter:
         """Cache key: bicycle times depend on the speed, car distances not."""
         return f"{BICYCLE}:{speed_kmh:.1f}" if mode == BICYCLE else AUTO
 
-    def prefetch(self, points: Iterable[Point], mode: str, speed_kmh: float = 15.0) -> None:
-        """Fetch all distances between the points that are not cached yet.
-        Raises RoutingError if the service fails (and pauses asking it)."""
+    def prefetch(self, points: Iterable[Point], mode: str, speed_kmh: float = 15.0,
+                 deadline: float | None = None) -> None:
+        """Fetch all legs between the points that are not cached yet: first
+        new points x all points, then known points x new points, so that
+        one added stop costs one row and one column, not a whole matrix.
+        Raises RoutingError if the service fails or `deadline`
+        (time.monotonic()) passes; asking is then paused for a while."""
         unique = sorted({_key(p) for p in points})
+        if not unique:
+            return
         with self._lock:
             cache = self._cache.setdefault(self.profile(mode, speed_kmh), {})
+            new = [a for a in unique if (a, a) not in cache]
+            known = [a for a in unique if (a, a) in cache]
+        blocks = [(new, unique), (known, new)] if new else []
         with self._lock:
-            sources = [a for a in unique if any((a, b) not in cache for b in unique)]
-        if not sources or not unique:
+            rest = [a for a in known if any((a, b) not in cache for b in known)]
+        if rest:
+            blocks.append((rest, known))
+        blocks = [(rows, cols) for rows, cols in blocks if rows and cols]
+        if not blocks:
             return
         if not self.available:
             raise RoutingError(self.last_error or "routing service paused after an error")
-        per_target = min(len(unique), self.max_pairs)
-        per_source = max(1, self.max_pairs // per_target)
         try:
-            for i in range(0, len(sources), per_source):
-                rows = sources[i:i + per_source]
-                for j in range(0, len(unique), per_target):
-                    cols = unique[j:j + per_target]
-                    matrix = self._matrix(rows, cols, mode, speed_kmh)
-                    with self._lock:
-                        if len(cache) > self.max_cached:
-                            cache.clear()
-                        for a, row in zip(rows, matrix):
-                            for b, d in zip(cols, row):
-                                cache[(a, b)] = d
+            for rows, cols in blocks:
+                self._fetch_block(rows, cols, mode, speed_kmh, cache, deadline)
         except RoutingError as error:
             self.last_error = str(error)
             self._down_until = time.monotonic() + self.cooldown_s
             raise
+
+    def _fetch_block(self, sources: list[Point], targets: list[Point], mode: str,
+                     speed_kmh: float, cache: dict, deadline: float | None) -> None:
+        """sources x targets in requests of at most max_pairs pairs."""
+        per_target = min(len(targets), self.max_pairs)
+        per_source = max(1, self.max_pairs // per_target)
+        for i in range(0, len(sources), per_source):
+            rows = sources[i:i + per_source]
+            for j in range(0, len(targets), per_target):
+                if deadline is not None and time.monotonic() > deadline:
+                    raise RoutingError("routing service too slow (time budget used up)")
+                cols = targets[j:j + per_target]
+                matrix = self._matrix(rows, cols, mode, speed_kmh)
+                with self._lock:
+                    if len(cache) > self.max_cached:
+                        cache.clear()
+                    for a, row in zip(rows, matrix):
+                        for b, d in zip(cols, row):
+                            cache[(a, b)] = d
 
     def leg(self, a: Point, b: Point, mode: str, speed_kmh: float
             ) -> tuple[float, float] | None:

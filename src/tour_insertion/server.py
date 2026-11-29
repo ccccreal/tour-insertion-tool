@@ -320,7 +320,8 @@ def make_router() -> ValhallaRouter | None:
     if not url:
         return None
     return ValhallaRouter(url, max_pairs=int(os.environ.get("TOOL_ROUTER_MAX_PAIRS", "2500")),
-                          timeout=float(os.environ.get("TOOL_ROUTER_TIMEOUT", "60")))
+                          timeout=float(os.environ.get("TOOL_ROUTER_TIMEOUT", "60")),
+                          budget_s=float(os.environ.get("TOOL_ROUTER_BUDGET", "120")))
 
 
 def create_app(geocoder_factory: Callable[[Settings], Geocoder] | None = None,

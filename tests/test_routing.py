@@ -182,3 +182,29 @@ def test_server_plans_on_the_street_network():
     bad = dict(settings, vehicles={"X": {"mode": "boat"}})
     r = client.post("/api/schedule", json={"settings": bad, "tours": []})
     assert r.status_code == 400
+
+
+def test_one_added_point_costs_a_row_and_a_column():
+    fake = FakeValhalla()
+    router = ValhallaRouter("http://x", fetch=fake)
+    points = [(47.5 + i / 100, 8.72) for i in range(6)]
+    router.prefetch(points, AUTO)
+    assert len(fake.calls) == 1
+    extra = (47.45, 8.70)
+    router.prefetch([*points, extra], AUTO)
+    shapes = [(len(c["sources"]), len(c["targets"])) for c in fake.calls[1:]]
+    assert shapes == [(1, 7), (6, 1)]
+    for a in [*points, extra]:
+        for b in [*points, extra]:
+            assert router.leg(a, b, AUTO, 0) is not None
+    assert len(fake.calls) == 3
+
+
+def test_time_budget_falls_back_to_crow_fly():
+    import time as clock
+    fake = FakeValhalla()
+    router = ValhallaRouter("http://x", fetch=fake, max_pairs=4)
+    points = [(47.5 + i / 100, 8.72) for i in range(5)]
+    with pytest.raises(RoutingError, match="too slow"):
+        router.prefetch(points, AUTO, deadline=clock.monotonic() - 1)
+    assert not router.available and not fake.calls

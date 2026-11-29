@@ -37,6 +37,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 
 import re
+import time
 
 from tour_insertion.csv_io import orders_from_rows, tours_from_rows, unplaced_from_row
 from tour_insertion.geocoding import (NOT_FOUND, FranceGeocoder,
@@ -147,11 +148,13 @@ def warm_routes(router: ValhallaRouter | None, stats: RouteStats, points,
     points = list(points)
     profiles = {(m.mode, m.speed_kmh) for m in [default, *models.values()]
                 if isinstance(m, RoutedModel)}
+    deadline = time.monotonic() + router.budget_s
     for mode, speed in sorted(profiles):
         try:
-            router.prefetch(points, mode, speed)
+            router.prefetch(points, mode, speed, deadline)
         except RoutingError as error:
             stats.error = str(error)
+            break
 
 
 def tour_points(tours: Mapping[str, Tour], *more) -> list:

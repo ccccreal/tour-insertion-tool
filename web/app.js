@@ -536,7 +536,9 @@ async function runPlan() {
     busy(true, "running");
     const response = await fetch("api/plan", { method: "POST", body: form });
     const data = await response.json().catch(() => ({ detail: response.statusText }));
-    if (!response.ok) { showError(t("error") + "\n" + (data.detail || response.status)); return; }
+    if (!response.ok || !Array.isArray(data.tours)) {
+      showError(t("error") + "\n" + (data.detail || response.statusText || response.status)); return;
+    }
     setPlan(data);
   } catch (e) {
     showError(t("error") + "\n" + e);

@@ -232,6 +232,21 @@ and switch the swap off again (uploads must stay in memory, not on disk):
 sudo swapoff /swapfile && sudo rm /swapfile
 ```
 
+Valhalla answers at most 2500 pairs per matrix request by default. A plan
+with 140 stops needs 140 x 140 pairs; split into small requests this
+costs several times more in total. Raise the limit (the service reads it at
+start):
+
+```bash
+sudo cp /srv/valhalla/valhalla.json /srv/valhalla/valhalla.json.bak
+sudo python3 -c 'import json; p="/srv/valhalla/valhalla.json"; c=json.load(open(p)); c["service_limits"]["max_matrix_location_pairs"]=40000; json.dump(c, open(p, "w"), indent=2)'
+sudo docker compose restart valhalla
+```
+
+and set `TOOL_ROUTER_MAX_PAIRS: "40000"` next to `TOOL_ROUTER_URL`. The
+tool gives routing `TOOL_ROUTER_BUDGET` seconds per run (default 120);
+whatever is not fetched by then is crow-fly, with a warning on the page.
+
 Check from the server:
 
 ```bash
