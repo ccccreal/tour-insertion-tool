@@ -298,3 +298,5 @@ body.login-page { display: flex; align-items: center; justify-content: center; m
 .login-foot select { width: auto; padding: 5px 8px; font-size: 13px; }
 .login-foot nav a { color: var(--muted); }
 .login-foot nav[hidden] { display: none; }
+
+#map.waiting, #map.waiting .leaflet-interactive { cursor: progress; }

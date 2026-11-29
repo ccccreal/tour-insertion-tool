@@ -110,12 +110,15 @@ class OsrmRouter:
                 without URL is crow-fly
     max_coords  coordinates per table request (osrm-routed
                 --max-table-size); bigger matrices are split
+    timeout     seconds per request: OSRM answers in milliseconds, so a
+                service that is silent for long is stuck (crow-fly then,
+                instead of a page that seems to hang)
     budget_s    time for fetching the legs of one planning run; after that
                 the rest is crow-fly (with a warning)
     """
 
     def __init__(self, urls: Mapping[str, str], fetch: Fetch | None = None,
-                 max_coords: int = 500, timeout: float = 30.0, cooldown_s: float = 60.0,
+                 max_coords: int = 500, timeout: float = 10.0, cooldown_s: float = 60.0,
                  max_cached: int = 2_000_000, budget_s: float = 60.0):
         self.urls = {m: u.rstrip("/") for m, u in urls.items() if u and m in MODES}
         self.fetch = fetch or (lambda url: http_get_json(url, timeout))

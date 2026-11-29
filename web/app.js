@@ -1011,6 +1011,7 @@ async function removeHandTour(id) {
 // Times, load and lateness of the tours by hand, after every click
 async function rescheduleHand() {
   if (!state.tours.length) { render(); return; }
+  $("map").classList.add("waiting");        // the click was taken; times follow
   try {
     const response = await fetch("api/schedule", {
       method: "POST", headers: { "Content-Type": "application/json" },
@@ -1022,6 +1023,8 @@ async function rescheduleHand() {
     if (data.travel) state.travel = data.travel;
   } catch (e) {
     showError(t("error") + "\n" + e);
+  } finally {
+    $("map").classList.remove("waiting");
   }
   render();
 }

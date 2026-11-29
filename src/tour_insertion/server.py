@@ -326,8 +326,8 @@ def make_router() -> OsrmRouter | None:
     if not any(urls.values()):
         return None
     return OsrmRouter(urls, max_coords=int(os.environ.get("TOOL_OSRM_MAX_COORDS", "500")),
-                      timeout=float(os.environ.get("TOOL_OSRM_TIMEOUT", "30")),
-                      budget_s=float(os.environ.get("TOOL_OSRM_BUDGET", "60")))
+                      timeout=float(os.environ.get("TOOL_OSRM_TIMEOUT", "10")),
+                      budget_s=float(os.environ.get("TOOL_OSRM_BUDGET", "30")))
 
 
 def create_app(geocoder_factory: Callable[[Settings], Geocoder] | None = None,
