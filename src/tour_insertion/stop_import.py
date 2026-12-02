@@ -41,6 +41,14 @@ FLOOR = re.compile(r"^(\d+\.?\s*(stock|og|ug|etage|obergeschoss|untergeschoss)|e
 TOTAL_WORDS = {"total", "totals", "summe", "gesamt", "gesamttotal", "totaux", "somme"}
 REASON_NO_ADDRESS = "address_missing"
 
+# Guards against sheets with stray content far to the right (e.g. a cell
+# copied across all 16384 Excel columns): only the first MAX_COLUMNS
+# columns are read, at most MAX_UNNAMED columns without a header are kept,
+# and an info value is cut after MAX_INFO_CHARS characters.
+MAX_COLUMNS = 100
+MAX_UNNAMED = 5
+MAX_INFO_CHARS = 300
+
 
 @dataclass
 class Template:
@@ -86,6 +94,7 @@ class Table:
     name: str
     headers: list[str]
     rows: list[dict[str, str]]          # header -> text, "" for empty
+    skipped: int = 0                    # columns with content that were left out
 
     def preview(self, n: int = 5) -> list[list[str]]:
         return [[r.get(h, "") for h in self.headers] for r in self.rows[:n]]
@@ -129,16 +138,21 @@ def _table(name: str, raw_rows: list[list]) -> Table:
         raw_rows = raw_rows[1:]
     if not raw_rows:
         return Table(name, [], [])
+    cut = any(len(r) > MAX_COLUMNS and any(cell_text(v) for v in r[MAX_COLUMNS:])
+              for r in raw_rows)
+    raw_rows = [list(r[:MAX_COLUMNS]) for r in raw_rows]
     width = max(len(r) for r in raw_rows)
     headers = _unique_headers(list(raw_rows[0]) + [None] * (width - len(raw_rows[0])))
     rows = []
     for raw in raw_rows[1:]:
         cells = [cell_text(v) for v in raw] + [""] * (width - len(raw))
         rows.append(dict(zip(headers, cells)))
-    # drop trailing columns that are empty everywhere and have no header
-    keep = [h for i, h in enumerate(headers)
-            if not h.startswith("column ") or any(r[h] for r in rows)]
-    return Table(name, keep, [{h: r[h] for h in keep} for r in rows])
+    # columns without a header: only those with content, and only a few
+    unnamed = [h for h in headers if h.startswith("column ") and any(r[h] for r in rows)]
+    skipped = len(unnamed[MAX_UNNAMED:]) + (1 if cut else 0)
+    unnamed = set(unnamed[:MAX_UNNAMED])
+    keep = [h for h in headers if not h.startswith("column ") or h in unnamed]
+    return Table(name, keep, [{h: r[h] for h in keep} for r in rows], skipped)
 
 
 def read_tables(data: bytes, filename: str) -> list[Table]:
@@ -153,7 +167,9 @@ def read_tables(data: bytes, filename: str) -> list[Table]:
             wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
         except Exception as error:                # zip/xml errors of a broken file
             raise ValueError(f"{filename}: not a readable Excel file ({error})") from error
-        tables = [_table(ws.title, [list(r) for r in ws.iter_rows(values_only=True)])
+        # one column more than used, to notice content beyond MAX_COLUMNS
+        tables = [_table(ws.title, [list(r) for r in
+                                    ws.iter_rows(values_only=True, max_col=MAX_COLUMNS + 1)])
                   for ws in wb.worksheets]
         wb.close()
         return [t for t in tables if t.headers]
@@ -232,6 +248,7 @@ def inspect(data: bytes, filename: str) -> dict:
     if not tables:
         raise ValueError(f"{filename}: no data found")
     return {"sheets": [{"name": t.name, "headers": t.headers, "rows": len(t.rows),
+                        "skipped": t.skipped,
                         "preview": t.preview(), "guess": guess_template(t)} for t in tables],
             "guess": guess_template(tables[0])}
 
@@ -306,8 +323,15 @@ def order_rows(data: bytes, filename: str, template: Template
             "items": str(items), "type": template.kind, "_where": where,
             "_name": name,
             "_quantities": {c: v for c, v in quantities.items()},
-            "_info": {template.labels.get(c) or c: row[c] for c in template.info if row[c]},
+            "_info": {},
         }
+        seen = {name}
+        for c in template.info:
+            value = row[c][:MAX_INFO_CHARS]
+            if not value or (c.startswith("column ") and value in seen):
+                continue                 # a copy of a value already there
+            seen.add(value)
+            result["_info"][template.labels.get(c) or c] = value
         if floors:                       # kept for the driver, not geocoded
             result["_info"]["floor"] = ", ".join(floors)
         (out if street else no_address).append(result)

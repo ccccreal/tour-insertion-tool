@@ -267,6 +267,7 @@ const TEXT = {
   tpl_name: { de: "Name der Vorlage, z. B. Kunde", fr: "Nom du modèle, p. ex. client", en: "Template name, e.g. customer" },
   tpl_save: { de: "Als Vorlage speichern", fr: "Enregistrer le modèle", en: "Save as template" },
   tpl_saved: { de: "Vorlage «{name}» gespeichert (in diesem Browser).", fr: "Modèle « {name} » enregistré (dans ce navigateur).", en: "Template “{name}” saved (in this browser)." },
+  cols_skipped: { de: "{n} Spalte(n) ohne Überschrift wurden weggelassen, z. B. versehentlich weit nach rechts kopierte Zellen. Das Tool übernimmt höchstens 5 Spalten ohne Überschrift.", fr: "{n} colonne(s) sans en-tête ont été ignorées, p. ex. des cellules copiées par erreur loin à droite. L'outil reprend au plus 5 colonnes sans en-tête.", en: "{n} column(s) without a header were left out, e.g. cells copied far to the right by mistake. The tool takes at most 5 columns without a header." },
   tpl_missing: { de: "Diese Spalten der Vorlage fehlen in der Datei: {cols}", fr: "Colonnes du modèle absentes du fichier : {cols}", en: "Template columns missing in the file: {cols}" },
   sheet: { de: "Blatt", fr: "Feuille", en: "Sheet" },
   country: { de: "Land", fr: "Pays", en: "Country" },

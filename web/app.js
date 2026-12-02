@@ -414,7 +414,10 @@ function renderMapping() {
       h("label", {}, h("span", {}, t("country")), country),
       hasQty ? null : h("label", {}, h("span", {}, t("items_per_stop")), items)),
     state.mappingMissing && state.mappingMissing.length
-      ? h("div", { class: "warning" }, t("tpl_missing", { cols: state.mappingMissing.join(", ") })) : null,
+      ? h("div", { class: "warning" }, t("tpl_missing", { cols:
+          state.mappingMissing.slice(0, 5).join(", ") + (state.mappingMissing.length > 5
+            ? ` … (+${state.mappingMissing.length - 5})` : "") })) : null,
+    sheet.skipped ? h("div", { class: "warning" }, t("cols_skipped", { n: sheet.skipped })) : null,
     table([t("map_column"), t("map_examples"), t("map_use")], rows),
     h("p", { class: hasAddress ? "sample" : "sample bad" },
       hasAddress ? t("map_sample", { stop: sampleStop() }) : t("map_need_address")),
@@ -1023,6 +1026,7 @@ async function rescheduleHand() {
     const data = await response.json();
     if (!response.ok) throw new Error(data.detail || response.status);
     state.tours = data.tours;
+    state.csv = Object.assign({}, state.csv, { tours: data.csv && data.csv.tours });
     if (data.travel) state.travel = data.travel;
   } catch (e) {
     showError(t("error") + "\n" + e);
@@ -1561,9 +1565,10 @@ function download(name, text) {
 }
 
 function renderDownloads() {
-  if (state.draft) { $("downloads").replaceChildren(); return; }
-  const files = [["tours_new.csv", state.csv.tours], ["unplaced.csv", state.csv.unplaced]];
-  if (state.skipped.length) files.push(["skipped_stops.csv", state.csv.skipped]);
+  if (state.draft && !state.tours.length) { $("downloads").replaceChildren(); return; }
+  const files = state.draft ? [["tours_new.csv", state.csv.tours]]
+    : [["tours_new.csv", state.csv.tours], ["unplaced.csv", state.csv.unplaced]];
+  if (state.skipped.length && !state.draft) files.push(["skipped_stops.csv", state.csv.skipped]);
   if (state.geocoding.length) files.push(["geocoding.csv", state.csv.geocoding]);
   const xlsx = h("button", { type: "button", class: "primary-light" }, "⬇ " + t("dl_xlsx"));
   xlsx.addEventListener("click", () => exportFile("xlsx"));
@@ -1576,13 +1581,24 @@ function renderDownloads() {
   }));
 }
 
+// Stops without a tour, for the export: not placed by the planning, and,
+// while planning by hand, the stops not yet in a tour by hand
+function openStops() {
+  if (!state.draft) return state.unplaced;
+  const taken = new Set(state.tours.flatMap(tr => tr.stops.map(s => s.stop_id)));
+  return [...state.unplaced, ...state.draft.stops.filter(s => !taken.has(s.stop_id)).map(s => ({
+    order_id: s.stop_id, address: s.address, reason: t("pool"), name: s.name || "",
+    items: s.items ?? null, kind: s.kind || "drop", quantities: s.quantities || {},
+    info: s.info || {}, lat: s.lat, lon: s.lon }))];
+}
+
 // Excel (one sheet per tour) and PDF (driver sheets) are made by the server
 // from the current plan, including manual moves.
 async function exportFile(fmt, tourId) {
   try {
     const response = await fetch(`api/export/${fmt}`, {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ settings: state.settings, tours: state.tours, unplaced: state.unplaced,
+      body: JSON.stringify({ settings: state.settings, tours: state.tours, unplaced: openStops(),
                              lang: LANG, tour_id: tourId || null })
     });
     if (!response.ok) throw new Error((await response.json().catch(() => ({}))).detail || response.status);

@@ -196,3 +196,31 @@ def test_filled_csv_template_is_recognised():
     guess = inspect(text.encode("utf-8"), "liste.csv")["guess"]
     assert guess["address"] == ["Strasse"] and guess["postcode"] == "PLZ"
     assert guess["city"] == "Ort" and guess["quantities"] == ["Menge"]
+
+
+def test_stray_cells_far_to_the_right_are_left_out():
+    """One row with a value copied across thousands of columns (seen in a
+    real list): the stop must not carry thousands of info fields."""
+    import io
+
+    import openpyxl
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(["Nr.", "Praxis_Klinik", "Strasse", "PLZ", "Ort", "Öffnungszeiten"])
+    ws.append([1, "Praxis A", "Hohlstrasse 560", 8048, "Zürich", "Mo-Fr 8-12"])
+    ws.append([2, "Praxis B", "Bahnhofstrasse 16", 8603, "Schwerzenbach", "Mo 9-11",
+               "Notiz ohne Überschrift"])
+    for col in range(12, 3000):
+        ws.cell(row=2, column=col, value="Praxis A")
+    buf = io.BytesIO()
+    wb.save(buf)
+    data = buf.getvalue()
+
+    sheet = inspect(data, "stops.xlsx")["sheets"][0]
+    unnamed = [h for h in sheet["headers"] if h.startswith("column ")]
+    assert len(unnamed) == 5 and sheet["skipped"] > 0
+    assert len(sheet["headers"]) <= 6 + 5
+    tpl = Template.from_json(sheet["guess"])
+    rows, _ = order_rows(data, "stops.xlsx", tpl)
+    assert all(len(r["_info"]) <= 7 for r in rows)
+    assert any("Notiz ohne Überschrift" in r["_info"].values() for r in rows)
