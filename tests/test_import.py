@@ -224,3 +224,27 @@ def test_stray_cells_far_to_the_right_are_left_out():
     rows, _ = order_rows(data, "stops.xlsx", tpl)
     assert all(len(r["_info"]) <= 7 for r in rows)
     assert any("Notiz ohne Überschrift" in r["_info"].values() for r in rows)
+
+
+def test_pdf_and_excel_survive_a_stop_with_huge_info():
+    """A stop with thousands of long info values must not break the driver
+    sheet (a table row higher than a page) nor blow up the Excel file."""
+    import io
+
+    import openpyxl
+
+    from tour_insertion.export import tours_pdf, tours_xlsx
+    from tour_insertion.model import Stop, Tour
+    from tour_insertion.schedule import forward_pass
+    from tour_insertion.traveltime import CrowFlyModel
+
+    info = tuple((f"column {i}", "Arztpraxis am Bahnhof Altstetten " * 3) for i in range(3000))
+    info += (("Notiz", "x" * 5000),)
+    stops = (Stop("D", 47.38, 8.54, role="start"),
+             Stop("1", 47.39, 8.50, address="Hohlstrasse 560, 8048 Zürich", name="Praxis",
+                  items=1, info=info),
+             Stop("E", 47.38, 8.54, role="end"))
+    schedule = forward_pass(Tour("T1", stops, start=480), CrowFlyModel(1.35, 250))
+    assert tours_pdf([schedule], "de")[:4] == b"%PDF"
+    wb = openpyxl.load_workbook(io.BytesIO(tours_xlsx([schedule], [], "de")))
+    assert wb.worksheets[0].max_column < 60

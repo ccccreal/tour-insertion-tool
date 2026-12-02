@@ -97,16 +97,29 @@ def _end(schedule: Schedule) -> ScheduledStop | None:
     return schedule.times[-1] if schedule.times and schedule.times[-1].stop.role == "end" else None
 
 
+#: limits for the driver sheet, so that one stop with a lot of text cannot
+#: make a table row higher than a page (the PDF would fail)
+MAX_NOTES, MAX_NOTE_CHARS = 8, 200
+#: at most this many info columns in the Excel export
+MAX_INFO_COLUMNS = 30
+
+
 def _notes(stop, skip_in_name: bool = True) -> list[tuple[str, str]]:
-    """Info columns worth printing: without values already in the name."""
-    out = []
+    """Info columns worth printing: without values already in the name or
+    printed already; a few short ones only."""
+    out, seen = [], set()
     for key, value in stop.info:
         value = value.strip()
-        if not value:
+        if not value or value in seen:
             continue
         if skip_in_name and stop.name and value in stop.name:
             continue
+        seen.add(value)
+        if len(value) > MAX_NOTE_CHARS:
+            value = value[:MAX_NOTE_CHARS - 1] + "…"
         out.append((key, value))
+        if len(out) == MAX_NOTES:
+            break
     return out
 
 
@@ -144,7 +157,7 @@ def tours_xlsx(schedules: Sequence[Schedule], unplaced: Sequence[Unplaced] = (),
         tour = schedule.tour
         stops = [t.stop for t in schedule.times]
         products = list(_totals(stops))
-        info_keys = list(dict.fromkeys(k for s in stops for k, _ in s.info))
+        info_keys = list(dict.fromkeys(k for s in stops for k, _ in s.info))[:MAX_INFO_COLUMNS]
         ws = wb.create_sheet(_sheet_title(tour.tour_id, used))
 
         # header block
@@ -211,7 +224,7 @@ def tours_xlsx(schedules: Sequence[Schedule], unplaced: Sequence[Unplaced] = (),
     if unplaced:
         ws = wb.create_sheet(_sheet_title(L["unplaced"], used))
         products = list(_totals(unplaced))
-        info_keys = list(dict.fromkeys(k for u in unplaced for k, _ in u.info))
+        info_keys = list(dict.fromkeys(k for u in unplaced for k, _ in u.info))[:MAX_INFO_COLUMNS]
         header = [L["id"], L["name"], L["address"], L["type"], L["items"], *products,
                   L["reason"], *info_keys]
         ws.append(header)
