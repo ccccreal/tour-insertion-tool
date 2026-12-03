@@ -148,7 +148,8 @@ def main(argv: list[str] | None = None, geocoder: Geocoder | None = None) -> int
     from tour_insertion.export import tours_pdf, tours_xlsx
     written += [args.out / "tours.xlsx", args.out / "tours.pdf"]
     written[-2].write_bytes(tours_xlsx(result.schedules, result.unplaced, args.lang))
-    written[-1].write_bytes(tours_pdf(result.schedules, args.lang))
+    written[-1].write_bytes(tours_pdf(result.schedules, args.lang,
+                                      result.travel["source"] == "network"))
     if result.skipped:
         written.append(args.out / "skipped_stops.csv")
         write_skipped(written[-1], result.skipped)

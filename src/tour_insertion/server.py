@@ -809,8 +809,10 @@ def create_app(geocoder_factory: Callable[[Settings], Geocoder] | None = None,
         data_tours = body.get("tours") or []
         if only:
             data_tours = [t for t in data_tours if str(t.get("tour_id")) == str(only)]
-        tours, _, model, models = tours_from_json(data_tours, s, router, RouteStats())
+        stats = RouteStats()
+        tours, _, model, models = tours_from_json(data_tours, s, router, stats)
         schedules = [forward_pass(t, models.get(i, model)) for i, t in tours.items()]
+        network = stats.json(router)["source"] == "network"
         lang = str(body.get("lang") or "de")
         name = f"tour_{only}" if only else "tours"
         name = re.sub(r"[^A-Za-z0-9_.-]+", "_", name)
@@ -819,7 +821,7 @@ def create_app(geocoder_factory: Callable[[Settings], Geocoder] | None = None,
             data = tours_xlsx(schedules, unplaced, lang)
             media = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         else:
-            data = tours_pdf(schedules, lang)
+            data = tours_pdf(schedules, lang, network)
             media = "application/pdf"
         return Response(data, media_type=media,
                         headers={"Content-Disposition": f'attachment; filename="{name}.{fmt}"'})

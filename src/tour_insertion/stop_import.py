@@ -47,7 +47,7 @@ REASON_NO_ADDRESS = "address_missing"
 # and an info value is cut after MAX_INFO_CHARS characters.
 MAX_COLUMNS = 100
 MAX_UNNAMED = 5
-MAX_INFO_CHARS = 300
+MAX_INFO_CHARS = 1000
 
 
 @dataclass
@@ -116,7 +116,12 @@ def cell_text(value) -> str:
         return value.strftime("%Y-%m-%d %H:%M") if (value.hour or value.minute) else value.date().isoformat()
     if isinstance(value, (date, time)):
         return value.isoformat()
-    return str(value).strip()
+    return _INVISIBLE.sub("", str(value)).replace("\u00a0", " ").strip()
+
+
+# zero-width and direction marks, e.g. from text copied out of a web page:
+# invisible, but the address is then not found
+_INVISIBLE = re.compile("[\u200b-\u200f\u2060\ufeff]")
 
 
 def _unique_headers(raw: list) -> list[str]:

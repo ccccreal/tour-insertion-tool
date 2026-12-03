@@ -28,6 +28,7 @@ LABELS = {
         "unplaced": "Nicht eingeplant", "reason": "Grund", "id": "ID",
         "floor": "Stock", "products": "Produkte", "min": "min",
         "footer": "Zeiten sind Schätzungen (Luftlinie × Umwegfaktor). Erstellt am {date}.",
+        "footer_network": "Zeiten sind Schätzungen (Strassennetz OpenStreetMap). Erstellt am {date}.",
         "page": "Seite {n}", "until": "bis", "from": "ab", "end_at": "Ende",
     },
     "fr": {
@@ -40,6 +41,7 @@ LABELS = {
         "unplaced": "Non planifiés", "reason": "Raison", "id": "ID",
         "floor": "Étage", "products": "Produits", "min": "min",
         "footer": "Horaires estimés (vol d'oiseau × facteur de détour). Créé le {date}.",
+        "footer_network": "Horaires estimés (réseau routier OpenStreetMap). Créé le {date}.",
         "page": "Page {n}", "until": "jusqu'à", "from": "dès", "end_at": "Fin",
     },
     "en": {
@@ -52,6 +54,7 @@ LABELS = {
         "unplaced": "Not planned", "reason": "Reason", "id": "ID",
         "floor": "Floor", "products": "Products", "min": "min",
         "footer": "Times are estimates (crow-fly × detour factor). Created {date}.",
+        "footer_network": "Times are estimates (street network, OpenStreetMap). Created {date}.",
         "page": "Page {n}", "until": "until", "from": "from", "end_at": "End",
     },
 }
@@ -98,8 +101,9 @@ def _end(schedule: Schedule) -> ScheduledStop | None:
 
 
 #: limits for the driver sheet, so that one stop with a lot of text cannot
-#: make a table row higher than a page (the PDF would fail)
-MAX_NOTES, MAX_NOTE_CHARS = 8, 200
+#: make a table row higher than a page (the PDF would fail); long opening
+#: hours (a few hundred characters) still fit whole
+MAX_NOTES, MAX_NOTE_CHARS, MAX_NOTES_CHARS = 8, 600, 1500
 #: at most this many info columns in the Excel export
 MAX_INFO_COLUMNS = 30
 
@@ -107,7 +111,7 @@ MAX_INFO_COLUMNS = 30
 def _notes(stop, skip_in_name: bool = True) -> list[tuple[str, str]]:
     """Info columns worth printing: without values already in the name or
     printed already; a few short ones only."""
-    out, seen = [], set()
+    out, seen, total = [], set(), 0
     for key, value in stop.info:
         value = value.strip()
         if not value or value in seen:
@@ -117,6 +121,9 @@ def _notes(stop, skip_in_name: bool = True) -> list[tuple[str, str]]:
         seen.add(value)
         if len(value) > MAX_NOTE_CHARS:
             value = value[:MAX_NOTE_CHARS - 1] + "…"
+        if total + len(value) > MAX_NOTES_CHARS:
+            break
+        total += len(value)
         out.append((key, value))
         if len(out) == MAX_NOTES:
             break
@@ -249,7 +256,7 @@ def tours_xlsx(schedules: Sequence[Schedule], unplaced: Sequence[Unplaced] = (),
 # PDF: one page (or more) per tour, for the driver
 # --------------------------------------------------------------------------
 
-def tours_pdf(schedules: Sequence[Schedule], lang: str = "de") -> bytes:
+def tours_pdf(schedules: Sequence[Schedule], lang: str = "de", network: bool = False) -> bytes:
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.styles import ParagraphStyle
@@ -367,7 +374,8 @@ def tours_pdf(schedules: Sequence[Schedule], lang: str = "de") -> bytes:
         canvas.saveState()
         canvas.setFont("Helvetica", 7)
         canvas.setFillColor(colors.HexColor("#777777"))
-        canvas.drawString(12 * mm, 8 * mm, L["footer"].format(date=created))
+        canvas.drawString(12 * mm, 8 * mm,
+                          L["footer_network" if network else "footer"].format(date=created))
         canvas.drawRightString(A4[0] - 12 * mm, 8 * mm, L["page"].format(n=doc.page))
         canvas.restoreState()
 

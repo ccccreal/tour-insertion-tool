@@ -248,3 +248,18 @@ def test_pdf_and_excel_survive_a_stop_with_huge_info():
     assert tours_pdf([schedule], "de")[:4] == b"%PDF"
     wb = openpyxl.load_workbook(io.BytesIO(tours_xlsx([schedule], [], "de")))
     assert wb.worksheets[0].max_column < 60
+
+
+def test_invisible_characters_are_removed():
+    """A zero-width space copied from a web page made an address unfindable."""
+    from tour_insertion.stop_import import cell_text
+    assert cell_text("​Prime Center 1, 8.Stock") == "Prime Center 1, 8.Stock"
+    assert cell_text("Bahnhof strasse 1﻿") == "Bahnhof strasse 1"
+
+
+def test_long_opening_hours_stay_whole_in_the_pdf():
+    from tour_insertion.export import _notes
+    from tour_insertion.model import Stop
+    hours = "Montag  8.15 - 12 und 13.30 - 18 Uhr\\n" * 7          # ~250 characters
+    stop = Stop("1", 47.4, 8.5, name="", info=(("Öffnungszeiten", hours),))
+    assert _notes(stop) == [("Öffnungszeiten", hours.strip())]
