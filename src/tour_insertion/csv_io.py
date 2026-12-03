@@ -221,6 +221,16 @@ def _column(name: str, prefix: str, taken: set[str]) -> str:
     return f"{prefix}{name}" if name in taken else name
 
 
+def one_line(value):
+    """Text for a CSV cell on one line: line breaks (e.g. opening hours on
+    several lines in Excel) become " | ", tabs and runs of spaces one space.
+    One stop = one line, also in a text editor. Other values unchanged."""
+    if not isinstance(value, str):
+        return value
+    parts = (" ".join(line.split()) for line in value.splitlines())
+    return " | ".join(p for p in parts if p)
+
+
 def schedules_to_csv(schedules: list[Schedule],
                      moved: frozenset[str] = frozenset()) -> str:
     """moved: stop_ids whose order was changed by optimizing (column 'moved').
@@ -240,12 +250,12 @@ def schedules_to_csv(schedules: list[Schedule],
             s = t.stop
             q, i = dict(s.quantities), dict(s.info)
             extra = {c: q.get(p, "") for c, p in zip(product_cols, products)}
-            extra.update({c: i.get(n, "") for c, n in zip(info_cols, info)})
-            writer.writerow({**extra, "name": s.name,
+            extra.update({c: one_line(i.get(n, "")) for c, n in zip(info_cols, info)})
+            writer.writerow({**extra, "name": one_line(s.name),
                 "tour_id": schedule.tour.tour_id, "vehicle": schedule.tour.vehicle,
                 "seq": seq, "stop_id": s.stop_id, "is_new": int(s.is_new),
                 "moved": int(s.stop_id in moved), "type": s.role or s.kind,
-                "address": s.address, "country": s.country,
+                "address": one_line(s.address), "country": s.country,
                 "lat": s.lat, "lon": s.lon,
                 "items": "" if s.items is None else s.items, "load": load,
                 "arrival": format_time(t.arrival),
@@ -265,10 +275,11 @@ def unplaced_to_csv(unplaced: list[Unplaced]) -> str:
                      "reason", *products, *info])
     for u in unplaced:
         q, i = dict(u.quantities), dict(u.info)
-        writer.writerow([u.order_id, u.name, u.kind, u.address,
+        writer.writerow([u.order_id, one_line(u.name), u.kind, one_line(u.address),
                          "" if u.items is None else u.items,
                          format_time(u.tw_start), format_time(u.tw_end), u.reason,
-                         *(q.get(p, "") for p in products), *(i.get(n, "") for n in info)])
+                         *(q.get(p, "") for p in products),
+                         *(one_line(i.get(n, "")) for n in info)])
     return out.getvalue()
 
 

@@ -263,3 +263,25 @@ def test_long_opening_hours_stay_whole_in_the_pdf():
     hours = "Montag  8.15 - 12 und 13.30 - 18 Uhr\\n" * 7          # ~250 characters
     stop = Stop("1", 47.4, 8.5, name="", info=(("Öffnungszeiten", hours),))
     assert _notes(stop) == [("Öffnungszeiten", hours.strip())]
+
+
+def test_csv_has_one_line_per_stop():
+    """Opening hours on several lines in Excel: in the CSV on one line."""
+    import csv as csvmod
+    import io
+
+    from tour_insertion.csv_io import one_line, schedules_to_csv
+    from tour_insertion.model import Stop, Tour
+    from tour_insertion.schedule import forward_pass
+    from tour_insertion.traveltime import CrowFlyModel
+
+    hours = "Montag  08.00 - 12.00\nDienstag:\t09:00–17:00\n\nFreitag  8 - 12"
+    assert one_line(hours) == "Montag 08.00 - 12.00 | Dienstag: 09:00–17:00 | Freitag 8 - 12"
+    stops = (Stop("D", 47.38, 8.54, role="start"),
+             Stop("1", 47.39, 8.50, address="Hohlstrasse 560, 8048 Zürich", items=1,
+                  info=(("Öffnungszeiten", hours),)),
+             Stop("E", 47.38, 8.54, role="end"))
+    text = schedules_to_csv([forward_pass(Tour("T1", stops, start=480), CrowFlyModel(1.35, 250))])
+    assert len(text.strip().split("\n")) == 4                     # header + 3 stops
+    row = list(csvmod.DictReader(io.StringIO(text)))[1]
+    assert row["Öffnungszeiten"] == one_line(hours)
